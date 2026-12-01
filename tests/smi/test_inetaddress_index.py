@@ -289,3 +289,20 @@ def test_inetaddress_unrecognized_length_raises_smi_error():
 
     with pytest.raises(error.SmiError):
         InetAddress().clone_from_name((5, 1, 2, 3, 4, 5), False, row, [])
+
+
+def test_indices_are_cached_under_the_instance_id(monkeypatch):
+    """Regression test for issue #260."""
+    mibBuilder = _load_mib_builder()
+    row = _make_inet_address_row(mibBuilder)
+    inst_id = (1, 4, 192, 168, 0, 1)
+
+    indices = row.getIndicesFromInstId(inst_id)
+
+    def fail(*args, **kwargs):
+        raise AssertionError("indices decoded again instead of read from cache")
+
+    monkeypatch.setattr(row, "setFromName", fail)
+
+    assert row.getIndicesFromInstId(inst_id) == indices
+    assert row.getIndicesFromInstId(inst_id)[1].prettyPrint() == "192.168.0.1"
