@@ -1497,6 +1497,7 @@ class MibTableRow(MibTree):
         if instId in self.__idToIdxCache:
             return self.__idToIdxCache[instId]
 
+        cacheKey = instId
         indices = []
         for impliedFlag, modName, symName in self.indexNames:
             (mibObj,) = mibBuilder.import_symbols(modName, symName)
@@ -1520,7 +1521,7 @@ class MibTableRow(MibTree):
             )
 
         indices = tuple(indices)
-        self.__idToIdxCache[instId] = indices
+        self.__idToIdxCache[cacheKey] = indices
 
         return indices
 
