@@ -50,14 +50,14 @@ def _message(scoped_pdu=None, encrypted_pdu=None, flags=b"\x04"):
     return message
 
 
-def _scoped_pdu(engine_id):
-    request = v2c.GetRequestPDU()
+def _scoped_pdu(engine_id, pdu_type=v2c.GetRequestPDU):
+    request = pdu_type()
     v2c.apiPDU.set_defaults(request)
     v2c.apiPDU.set_varbinds(request, [((1, 3, 6, 1, 2, 1, 1, 1, 0), None)])
     scoped_pdu = rfc3412.ScopedPDU()
     scoped_pdu.setComponentByPosition(0, engine_id)
     scoped_pdu.setComponentByPosition(1, b"")
-    scoped_pdu.getComponentByPosition(2).setComponentByPosition(0, request)
+    scoped_pdu.getComponentByPosition(2).setComponentByType(request.tagSet, request)
     return scoped_pdu
 
 
@@ -112,15 +112,20 @@ def test_undiscoverable_engine_id_releases_state():
     assert _cache(snmp_engine).is_empty()
 
 
-def test_discovery_with_encrypted_pdu_releases_state():
+def test_discovery_with_encrypted_pdu_keeps_state_for_the_report():
     snmp_engine = _engine_with_user()
     message = _message(encrypted_pdu=b"\x00")
 
     with pytest.raises(error.StatusInformation) as raised:
         _process(snmp_engine, message, b"")
 
-    assert "oid" not in raised.value
+    # Reported (request-id 0): the Report generation releases the state.
+    assert "oid" in raised.value
     assert raised.value["errorIndication"] is errind.unknownEngineID
+    assert not _cache(snmp_engine).is_empty()
+    snmp_engine.security_models[3].release_state_information(
+        raised.value["securityStateReference"]
+    )
     assert _cache(snmp_engine).is_empty()
 
 
@@ -218,7 +223,10 @@ def test_not_in_time_window_of_peer_releases_state(
         "authkey1",
         securityEngineId=v2c.OctetString(peer_engine_id),
     )
-    message = _message(scoped_pdu=_scoped_pdu(peer_engine_id), flags=b"\x05")
+    # A response from a peer: this engine is not authoritative for it.
+    message = _message(
+        scoped_pdu=_scoped_pdu(peer_engine_id, v2c.ResponsePDU), flags=b"\x01"
+    )
 
     with pytest.raises(error.StatusInformation) as raised:
         _process(

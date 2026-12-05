@@ -131,3 +131,6 @@ def test_foreign_engine_id_is_reported_only_when_authoritative(
     if expected is errind.unknownEngineID:
         assert raised.value["oid"] == (1, 3, 6, 1, 6, 3, 15, 1, 1, 4, 0)
         assert raised.value["securityLevel"] == 1  # noAuthNoPriv
+        # the Report generation still needs the security state (#93)
+        security_model = snmp_engine.security_models[3]
+        security_model._cache.pop(raised.value["securityStateReference"])

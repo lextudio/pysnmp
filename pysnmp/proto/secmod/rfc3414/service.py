@@ -257,6 +257,22 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
             matchConstraints=False,
         )
 
+    @staticmethod
+    def __is_receiver_authoritative(msg, scopedPduData):
+        """Tell whether this engine is authoritative for the message.
+
+        The receiver of a Confirmed Class PDU is authoritative (RFC 3414
+        §1.5.1). If the PDU is encrypted, the reportableFlag tells (RFC 3412
+        §6.4).
+        """
+        if scopedPduData.getName() == "plaintext":
+            pdus = scopedPduData.getComponent().getComponentByPosition(2)
+            return pdus.getComponent().tagSet in rfc3411.CONFIRMED_CLASS_PDUS
+        (msgFlags,) = (
+            msg.getComponentByPosition(1).getComponentByPosition(2).asNumbers()
+        )
+        return bool(msgFlags & 0x04)
+
     def __clone_user_info(self, snmpEngine: "SnmpEngine", securityEngineID, userName):
         (snmpEngineID,) = snmpEngine.get_mib_builder().import_symbols(  # type: ignore
             "__SNMP-FRAMEWORK-MIB", "snmpEngineID"
@@ -1004,17 +1020,6 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
             "__SNMP-FRAMEWORK-MIB", "snmpEngineID"
         )[0].syntax  # type: ignore
 
-        # The receiver of a Confirmed Class PDU is authoritative (RFC 3414
-        # §1.5.1). If the PDU is encrypted, the reportableFlag tells (RFC 3412 §6.4).
-        if scopedPduData.getName() == "plaintext":
-            pdus = scopedPduData.getComponent().getComponentByPosition(2)
-            authoritative = pdus.getComponent().tagSet in rfc3411.CONFIRMED_CLASS_PDUS
-        else:
-            (msgFlags,) = (
-                msg.getComponentByPosition(1).getComponentByPosition(2).asNumbers()
-            )
-            authoritative = bool(msgFlags & 0x04)
-
         # 3.2.3
         if (
             msgAuthoritativeEngineId != snmpEngineID
@@ -1023,7 +1028,7 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
             if (
                 msgAuthoritativeEngineId
                 and 4 < len(msgAuthoritativeEngineId) < 33
-                and not authoritative
+                and not self.__is_receiver_authoritative(msg, scopedPduData)
             ):
                 # 3.2.3a - cloned user when request was sent
                 debug.logger & debug.FLAG_SM and debug.logger(
@@ -1056,7 +1061,7 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
                             "processIncomingMsg: scopedPduData not plaintext %s"
                             % scopedPduData.prettyPrint()
                         )
-                        self._cache.pop(securityStateReference)
+                        # The Report generation releases securityStateReference
                         raise error.StatusInformation(
                             errorIndication=errind.unknownEngineID,
                             oid=usmStatsUnknownEngineIDs.name,
