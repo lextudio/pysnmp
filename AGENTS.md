@@ -8,7 +8,7 @@
 ## Preparing a New Version
 
 1. `uv run scripts/tests.py`
-2. `uv run scripts/bump.py` (patch by default; `--minor`/`--major`), then add the release notes to `CHANGES.rst`. For a minor or major bump, do this on a new `release-X.Y` branch (switch to it if it already exists).
+2. `uv run scripts/bump.py` (patch by default; `--minor`/`--major`), then add the release notes to `CHANGES.rst` (see [Release Notes](#release-notes)). For a minor or major bump, do this on a new `release-X.Y` branch (switch to it if it already exists).
 3. `uv run scripts/build.py`
 
 ## Publishing a New Version
@@ -21,3 +21,13 @@
 The docs build follows the `release-X.Y` branches.
 
 Confirm with the maintainer before pushing tags or publishing.
+
+## Release Notes
+
+Keep each `CHANGES.rst` entry short, like the earlier revisions:
+
+- One bullet per user-visible change; merge related fixes into one bullet. Usually 1-4 bullets per revision.
+- One line per bullet, two at most (wrap at 79 columns), in past tense: "Fixed ...", "Added ...", "Dropped ...", "Bumped ...".
+- Say what changed for users, not how: no RFC section numbers, internal class/method names, or issue/PR numbers.
+- Leave out tests, refactors, and other internal changes.
+- Use today's date, in the form `Dec 05, 2026`.
