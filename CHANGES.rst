@@ -1,4 +1,11 @@
-.. current-version: 7.1.34 (managed by bump2version)
+.. current-version: 7.1.35 (managed by bump2version)
+
+Revision 7.1.35, released on Dec 05, 2026
+-----------------------------------------
+
+- Fixed the Report sent by a restarted agent for requests with its old
+  engine ID.
+- Fixed the table index cache never being hit.
 
 Revision 7.1.34, released on Nov 24, 2026
 -----------------------------------------

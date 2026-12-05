@@ -74,7 +74,7 @@ author = "LeXtudio Inc. <support@lextudio.com>"
 # built documents.
 #
 # The full version, including alpha/beta/rc tags.
-release = "7.1.34"
+release = "7.1.35"
 # The short X.Y version.
 version = ".".join(release.split(".")[:2])
 
