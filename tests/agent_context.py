@@ -18,9 +18,12 @@ async def start_agent(
     enable_ipv6: bool = False,
     enable_custom_objects: bool = False,
     enable_table_creation: bool = False,
+    snmp_engine_id: "bytes | None" = None,
 ) -> SnmpEngine:
     # Create SNMP engine
-    snmpEngine = engine.SnmpEngine()
+    snmpEngine = engine.SnmpEngine(
+        snmpEngineID=v2c.OctetString(snmp_engine_id) if snmp_engine_id else None
+    )
 
     # Set up transport endpoint
     config.add_transport(
@@ -283,14 +286,19 @@ class AgentContextManager:
         enable_ipv6: bool = False,
         enable_custom_objects: bool = False,
         enable_table_creation: bool = False,
+        snmp_engine_id: "bytes | None" = None,
     ):
+        self.snmp_engine_id = snmp_engine_id
         self.enable_ipv6 = enable_ipv6
         self.enable_custom_objects = enable_custom_objects
         self.enable_table_creation = enable_table_creation
 
     async def __aenter__(self):
         self.agent = await start_agent(
-            self.enable_ipv6, self.enable_custom_objects, self.enable_table_creation
+            self.enable_ipv6,
+            self.enable_custom_objects,
+            self.enable_table_creation,
+            self.snmp_engine_id,
         )
         return self.agent
 
