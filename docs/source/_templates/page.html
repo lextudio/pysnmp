@@ -1,6 +1,6 @@
 {% extends "!page.html" %}
 
-{# consent.js shows the parts with data-consent, and runs their scripts, only after the visitor accepts. #}
+{# consent.js shows the parts with data-consent, and runs their scripts, only on the production hosts. #}
 
 {% block right_sidebar %}
 
@@ -28,8 +28,8 @@
 
 {{ super() }}
 
-<p class="cookie-links" data-ads>
-  <a href="{{ pathto('privacy') if hasdoc('privacy') else 'https://docs.lextudio.com/snmp/privacy' }}">Privacy</a> ·
+<p class="cookie-links">
+  <a href="{{ pathto('privacy') if hasdoc('privacy') else 'https://docs.lextudio.com/snmp/privacy' }}">Privacy</a>
   <button type="button" class="cookie-settings" hidden>Cookie settings</button>
 </p>
 
