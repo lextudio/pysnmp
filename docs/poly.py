@@ -166,10 +166,26 @@ ENVIRONMENT = {
 }
 
 
+def ensure_branch(root: Path, branch: str) -> None:
+    """Create the local branch from origin if it is missing.
+
+    A build server clones one branch only, and the documentation is built from
+    local branches.
+    """
+    ref = f"refs/heads/{branch}"
+    found = subprocess.run(
+        ["git", "show-ref", "--verify", "--quiet", ref], cwd=root, check=False
+    )
+    if found.returncode != 0:
+        subprocess.run(["git", "fetch", "origin", f"{ref}:{ref}"], cwd=root, check=True)
+
+
 class DocsGit(Git):
     """Build release branches, presenting each as its minor version label."""
 
     async def retrieve(self, root):
+        for branch in DOC_BRANCHES:
+            ensure_branch(root, branch)
         refs = await super().retrieve(root)
         revisions = []
         for ref in refs:
