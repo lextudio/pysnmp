@@ -25,9 +25,8 @@
   function loadAds() {
     var scripts = document.querySelectorAll('script[data-consent]');
     if (!scripts.length) {
-      // This page has no places for ads, but it needs the message. Do not let Google add ads by itself.
-      window.adsbygoogle = window.adsbygoogle || [];
-      window.adsbygoogle.pauseAdRequests = 1;
+      // This page has no places for ads, but it needs the message. Do not set pauseAdRequests here: it also stops the
+      // message. Keep Auto ads off in AdSense, or Google adds ads to this page by itself.
       addScript('https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-8730896881590248',
         'anonymous');
       return;
