@@ -1,11 +1,13 @@
 {% extends "!page.html" %}
 
+{# consent.js shows the parts with data-consent, and runs their scripts, only after the visitor accepts. #}
+
 {% block right_sidebar %}
 
 <!-- TOC Begin -->
-<div>
+<div data-consent hidden>
   <div style="text-align: center; font-size: small; margin: 5px; color: gray">Advertisement</div>
-  <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-8730896881590248"
+  <script type="text/plain" data-consent async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-8730896881590248"
   crossorigin="anonymous"></script>
   <ins class="adsbygoogle"
   style="display:block"
@@ -13,7 +15,7 @@
   data-ad-slot="7892811542"
   data-ad-format="auto"
   data-full-width-responsive="true"></ins>
-  <script>
+  <script type="text/plain" data-consent>
     (adsbygoogle = window.adsbygoogle || []).push({});
   </script>
 </div>
@@ -26,9 +28,14 @@
 
 {{ super() }}
 
-<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-8730896881590248"
+<p class="cookie-links" data-ads>
+  <a href="{{ pathto('privacy') if hasdoc('privacy') else 'https://docs.lextudio.com/snmp/privacy' }}">Privacy</a> ·
+  <button type="button" class="cookie-settings" hidden>Cookie settings</button>
+</p>
+
+<script type="text/plain" data-consent async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-8730896881590248"
     crossorigin="anonymous"></script>
-<div>
+<div data-consent hidden>
     <div style="text-align: center; font-size: small; margin: 5px; color: gray">Advertisement</div>
     <!-- Post Bottom -->
     <ins class="adsbygoogle"
@@ -38,15 +45,15 @@
         data-ad-format="auto"
         data-full-width-responsive="true"></ins>
 </div>
-<script>
+<script type="text/plain" data-consent>
     (adsbygoogle = window.adsbygoogle || []).push({});
 </script>
 
 <!-- Ad blocking recovery -->
 
-<script async src="https://fundingchoicesmessages.google.com/i/pub-8730896881590248?ers=1" nonce="U62zdaLDRAvhlI8FpLWfJg"></script><script nonce="U62zdaLDRAvhlI8FpLWfJg">(function() {function signalGooglefcPresent() {if (!window.frames['googlefcPresent']) {if (document.body) {const iframe = document.createElement('iframe'); iframe.style = 'width: 0; height: 0; border: none; z-index: -1000; left: -1000px; top: -1000px;'; iframe.style.display = 'none'; iframe.name = 'googlefcPresent'; document.body.appendChild(iframe);} else {setTimeout(signalGooglefcPresent, 0);}}}signalGooglefcPresent();})();</script>
+<script type="text/plain" data-consent async src="https://fundingchoicesmessages.google.com/i/pub-8730896881590248?ers=1" nonce="U62zdaLDRAvhlI8FpLWfJg"></script><script type="text/plain" data-consent nonce="U62zdaLDRAvhlI8FpLWfJg">(function() {function signalGooglefcPresent() {if (!window.frames['googlefcPresent']) {if (document.body) {const iframe = document.createElement('iframe'); iframe.style = 'width: 0; height: 0; border: none; z-index: -1000; left: -1000px; top: -1000px;'; iframe.style.display = 'none'; iframe.name = 'googlefcPresent'; document.body.appendChild(iframe);} else {setTimeout(signalGooglefcPresent, 0);}}}signalGooglefcPresent();})();</script>
 
-<script>(function(){'use strict';function aa(a){var b=0;return function(){return b<a.length?{done:!1,value:a[b++]}:{done:!0}}}var ba="function"==typeof Object.defineProperties?Object.defineProperty:function(a,b,c){if(a==Array.prototype||a==Object.prototype)return a;a[b]=c.value;return a};
+<script type="text/plain" data-consent>(function(){'use strict';function aa(a){var b=0;return function(){return b<a.length?{done:!1,value:a[b++]}:{done:!0}}}var ba="function"==typeof Object.defineProperties?Object.defineProperty:function(a,b,c){if(a==Array.prototype||a==Object.prototype)return a;a[b]=c.value;return a};
     function ca(a){a=["object"==typeof globalThis&&globalThis,a,"object"==typeof window&&window,"object"==typeof self&&self,"object"==typeof global&&global];for(var b=0;b<a.length;++b){var c=a[b];if(c&&c.Math==Math)return c}throw Error("Cannot find global object");}var da=ca(this);function k(a,b){if(b)a:{var c=da;a=a.split(".");for(var d=0;d<a.length-1;d++){var e=a[d];if(!(e in c))break a;c=c[e]}a=a[a.length-1];d=c[a];b=b(d);b!=d&&null!=b&&ba(c,a,{configurable:!0,writable:!0,value:b})}}
     function ea(a){return a.raw=a}function m(a){var b="undefined"!=typeof Symbol&&Symbol.iterator&&a[Symbol.iterator];if(b)return b.call(a);if("number"==typeof a.length)return{next:aa(a)};throw Error(String(a)+" is not an iterable or ArrayLike");}function fa(a){for(var b,c=[];!(b=a.next()).done;)c.push(b.value);return c}var ha="function"==typeof Object.create?Object.create:function(a){function b(){}b.prototype=a;return new b},n;
     if("function"==typeof Object.setPrototypeOf)n=Object.setPrototypeOf;else{var q;a:{var ia={a:!0},ja={};try{ja.__proto__=ia;q=ja.a;break a}catch(a){}q=!1}n=q?function(a,b){a.__proto__=b;if(a.__proto__!==b)throw new TypeError(a+" is not extensible");return a}:null}var ka=n;

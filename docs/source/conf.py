@@ -375,8 +375,6 @@ napoleon_use_rtype = False
 def setup(app):
     on_rtd = os.environ.get("READTHEDOCS", None) == "True"
     if not on_rtd:
-        """Insert Google Analytics tracker
-        Based on this Stackoverflow suggestion: https://stackoverflow.com/a/41885884
-        """
-        app.add_js_file("https://www.googletagmanager.com/gtag/js?id=G-DFLYZZK12P")
-        app.add_js_file("google_analytics_tracker.js")
+        # Google Analytics and ads load only after the visitor accepts.
+        app.add_css_file("consent.css")
+        app.add_js_file("consent.js")

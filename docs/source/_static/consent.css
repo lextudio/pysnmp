@@ -1,0 +1,47 @@
+/* The notice of consent.js. The variables are those of the Furo theme. The other values are for themes without them. */
+.cookie-notice {
+  position: fixed;
+  z-index: 1000;
+  right: 16px;
+  bottom: 16px;
+  box-sizing: border-box;
+  max-width: 400px;
+  margin-left: 16px;
+  padding: 16px;
+  border: 1px solid var(--color-foreground-border, #878787);
+  border-radius: 8px;
+  background: var(--color-background-primary, #fff);
+  color: var(--color-foreground-primary, #222);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+  font-size: 14px;
+  line-height: 22px;
+}
+.cookie-notice p { margin: 0; font-size: inherit; line-height: inherit; }
+.cookie-notice a { color: var(--color-brand-content, #1f6391); text-decoration: underline; }
+.cookie-buttons { display: flex; gap: 8px; margin-top: 12px; }
+.cookie-buttons button {
+  flex: 1;
+  padding: 6px 16px;
+  border: 1px solid var(--color-brand-content, #1f6391);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-brand-content, #1f6391);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.cookie-buttons button:hover { background: var(--color-background-hover, #eef3f7); }
+.cookie-links { margin: 16px 0; font-size: 14px; }
+.cookie-settings {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-brand-content, #1f6391);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.cookie-notice a:focus-visible,
+.cookie-notice button:focus-visible,
+.cookie-settings:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+@media print { .cookie-notice { display: none; } }
