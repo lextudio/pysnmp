@@ -30,18 +30,22 @@ class Udp6AsyncioTransport(DgramAsyncioProtocol):
     ADDRESS_TYPE = Udp6TransportAddress
 
     def normalize_address(self, transportAddress):
-        """Normalize IPv6 address."""
-        if "%" in transportAddress[0]:  # strip zone ID
-            return self.ADDRESS_TYPE(
-                (
-                    transportAddress[0].split("%")[0],
-                    transportAddress[1],
-                    0,  # flowinfo
-                    0,
-                )
-            )  # scopeid
+        """Normalize IPv6 address, keeping the zone of a link-local address.
 
-        return self.ADDRESS_TYPE((transportAddress[0], transportAddress[1], 0, 0))
+        The scope ID comes from the address tuple or, failing that, from a
+        zone suffix such as ``fe80::1%eth0`` or ``fe80::1%12``. Without it,
+        the OS cannot tell which link a link-local address is on.
+        """
+        host = transportAddress[0]
+        scope_id = transportAddress[3] if len(transportAddress) > 3 else 0
+        if "%" in host:
+            host, zone = host.split("%", 1)
+            if not scope_id:
+                scope_id = (
+                    int(zone) if zone.isdecimal() else socket.if_nametoindex(zone)
+                )
+
+        return self.ADDRESS_TYPE((host, transportAddress[1], 0, scope_id))
 
 
 Udp6Transport = Udp6AsyncioTransport

@@ -9,15 +9,47 @@ import pytest
 from pysnmp.carrier.asyncio.dgram import udp6
 
 
-def test_udp6_normalize_address_strips_zone_id():
+@pytest.mark.parametrize(
+    "address, expected",
+    [
+        (("2001:db8::1", 161), ("2001:db8::1", 161, 0, 0)),
+        (("fe80::1", 161, 0, 7), ("fe80::1", 161, 0, 7)),
+        (("fe80::1%12", 161), ("fe80::1", 161, 0, 12)),
+        (("fe80::1%12", 161, 0, 7), ("fe80::1", 161, 0, 7)),
+    ],
+)
+def test_udp6_normalize_address_keeps_scope_id(address, expected):
     transport = udp6.Udp6Transport(loop=asyncio.new_event_loop())
 
-    normalized = transport.normalize_address(("fe80::1%eth0", 161))
+    assert transport.normalize_address(address) == expected
 
-    assert normalized[0] == "fe80::1"
-    assert normalized[1] == 161
-    assert normalized[2] == 0
-    assert normalized[3] == 0
+
+def test_udp6_normalize_address_resolves_zone_name(monkeypatch):
+    monkeypatch.setattr(socket, "if_nametoindex", {"eth0": 3}.__getitem__)
+    transport = udp6.Udp6Transport(loop=asyncio.new_event_loop())
+
+    assert transport.normalize_address(("fe80::1%eth0", 161)) == (
+        "fe80::1",
+        161,
+        0,
+        3,
+    )
+
+
+def test_udp6_normalize_address_rejects_unknown_zone():
+    transport = udp6.Udp6Transport(loop=asyncio.new_event_loop())
+
+    with pytest.raises(OSError):
+        transport.normalize_address(("fe80::1%no-such-interface", 161))
+
+
+def test_udp6_send_message_passes_scope_id_to_socket():
+    transport = udp6.Udp6Transport(loop=asyncio.new_event_loop())
+    transport.transport = mock.Mock()
+
+    transport.send_message(b"x", ("fe80::1", 161, 0, 7))
+
+    transport.transport.sendto.assert_called_once_with(b"x", ("fe80::1", 161, 0, 7))
 
 
 def test_udp6_transport_sets_ipv6_transparent_constant(monkeypatch):
