@@ -1,4 +1,10 @@
-.. current-version: 7.1.35 (managed by bump2version)
+.. current-version: 7.1.36 (managed by bump2version)
+
+Revision 7.1.36, released on Dec 11, 2026
+-----------------------------------------
+
+- Fixed requests to IPv6 link-local addresses losing the zone, so they were
+  not delivered. An unknown zone name now raises an error.
 
 Revision 7.1.35, released on Dec 05, 2026
 -----------------------------------------
