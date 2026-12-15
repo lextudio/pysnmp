@@ -341,15 +341,19 @@ def test_specific_model_row_preferred_over_any():
         _check(snmpEngine, 2, 1)
 
 
-def _set_not_in_service(snmpEngine, symbol, entry_name, cook_args, column):
-    """Mimic a committed RowStatus write: new value and a bumped branch id."""
+def _set_not_in_service(snmpEngine, mib, status_name, entry_name, indices):
+    """Take a row out of service with a real RowStatus write."""
     mb = snmpEngine.get_mib_builder()
-    (entry,) = mb.import_symbols("SNMP-VIEW-BASED-ACM-MIB", entry_name)
-    (status,) = mb.import_symbols("SNMP-VIEW-BASED-ACM-MIB", symbol)
-    idx = entry.getInstIdFromIndices(*cook_args)
-    node = status.getNode(status.name + idx)
-    node.syntax = node.syntax.clone(2)  # notInService
-    status.branchVersionId += 1
+    (entry,) = mb.import_symbols(mib, entry_name)
+    (status,) = mb.import_symbols(mib, status_name)
+    snmpEngine.message_dispatcher.mib_instrum_controller.write_variables(
+        (status.name + entry.getInstIdFromIndices(*indices), 2),  # notInService
+        snmpEngine=snmpEngine,
+    )
+    assert (
+        int(status.getNode(status.name + entry.getInstIdFromIndices(*indices)).syntax)
+        == 2
+    )
 
 
 def test_inactive_security_to_group_row_is_ignored():
@@ -360,10 +364,10 @@ def test_inactive_security_to_group_row_is_ignored():
 
     _set_not_in_service(
         snmpEngine,
+        "SNMP-VIEW-BASED-ACM-MIB",
         "vacmSecurityToGroupStatus",
         "vacmSecurityToGroupEntry",
         (3, "sec"),
-        5,
     )
     with pytest.raises(error.StatusInformation):
         _check(snmpEngine, 3, 1)
@@ -377,10 +381,10 @@ def test_inactive_view_tree_family_row_is_ignored():
 
     _set_not_in_service(
         snmpEngine,
+        "SNMP-VIEW-BASED-ACM-MIB",
         "vacmViewTreeFamilyStatus",
         "vacmViewTreeFamilyEntry",
         ("v-noauth", (1, 3, 6, 1, 2, 1)),
-        6,
     )
     with pytest.raises(error.StatusInformation):
         _check(snmpEngine, 3, 1)
@@ -397,13 +401,13 @@ def test_inactive_community_row_does_not_authenticate():
 
     assert model._com2sec(snmpEngine, community, ("127.0.0.1", 1))
 
-    mb = snmpEngine.get_mib_builder()
-    (entry,) = mb.import_symbols("SNMP-COMMUNITY-MIB", "snmpCommunityEntry")
-    (status,) = mb.import_symbols("SNMP-COMMUNITY-MIB", "snmpCommunityStatus")
-    idx = entry.getInstIdFromIndices("idx")
-    node = status.getNode(status.name + idx)
-    node.syntax = node.syntax.clone(2)  # notInService
-    status.branchVersionId += 1
+    _set_not_in_service(
+        snmpEngine,
+        "SNMP-COMMUNITY-MIB",
+        "snmpCommunityStatus",
+        "snmpCommunityEntry",
+        ("idx",),
+    )
 
     with pytest.raises(error.StatusInformation):
         model._com2sec(snmpEngine, community, ("127.0.0.1", 1))

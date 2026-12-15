@@ -636,7 +636,7 @@ class RowStatus(TextualConvention, Integer32):
         (stCreateAndGo, stNotInService): (InconsistentValueError, stNotInService),
         (stCreateAndGo, stActive): (InconsistentValueError, stActive),
         #
-        (stCreateAndWait, stNotExists): (RowCreationWanted, stActive),
+        (stCreateAndWait, stNotExists): (RowCreationWanted, stNotInService),
         (stCreateAndWait, stNotReady): (InconsistentValueError, stNotReady),
         (stCreateAndWait, stNotInService): (InconsistentValueError, stNotInService),
         (stCreateAndWait, stActive): (InconsistentValueError, stActive),
@@ -649,7 +649,7 @@ class RowStatus(TextualConvention, Integer32):
         (stNotInService, stNotExists): (InconsistentValueError, stNotExists),
         (stNotInService, stNotReady): (InconsistentValueError, stNotReady),
         (stNotInService, stNotInService): (None, stNotInService),
-        (stNotInService, stActive): (None, stActive),
+        (stNotInService, stActive): (None, stNotInService),
         #
         (stDestroy, stNotExists): (RowDestructionWanted, stNotExists),
         (stDestroy, stNotReady): (RowDestructionWanted, stNotExists),
