@@ -49,4 +49,16 @@ To ensure the security and stability of your PySNMP installation, please adhere 
 
 ## Reporting a Vulnerability
 
-If you discover a security vulnerability, please contact us directly at [LeXtudio Inc.](https://lextudio.com).
+Please do not report security vulnerabilities through public GitHub issues,
+discussions, or pull requests.
+
+Instead, use GitHub's private vulnerability reporting:
+
+1. Go to the [Security tab](https://github.com/lextudio/pysnmp/security) of this repository.
+2. Click **Report a vulnerability**, or open the
+   [report form](https://github.com/lextudio/pysnmp/security/advisories/new) directly.
+3. Describe the issue, affected versions, and steps to reproduce it.
+
+We will acknowledge your report and keep you updated through the private
+advisory thread. Once a fix is released, we will publish a security advisory
+and credit the reporter unless you prefer to stay anonymous.

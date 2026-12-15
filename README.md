@@ -69,6 +69,14 @@ Documentation
 
 PySNMP documentation is hosted at the [docs site](https://www.pysnmp.com/pysnmp/).
 
+Security
+--------
+
+To report a security vulnerability, please use
+[GitHub private vulnerability reporting](https://github.com/lextudio/pysnmp/security/advisories/new).
+Do not open a public issue. See [SECURITY.md](SECURITY.md) for supported
+versions and details.
+
 * Copyright (c) 1999-2020, [Ilya Etingof](https://lists.openstack.org/pipermail/openstack-discuss/2022-August/030062.html)
 * Copyright (c) 2022-2026, [LeXtudio Inc.](mailto:support@lextudio.com)
 * Copyright (c) 1999-2026, [Other PySNMP contributors](https://github.com/lextudio/pysnmp/THANKS.txt)
