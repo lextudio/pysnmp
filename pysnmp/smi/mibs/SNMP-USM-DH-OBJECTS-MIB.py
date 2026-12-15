@@ -89,8 +89,8 @@
     "TextualConvention")
 
 # IMPORTANT: customization — import DH core and SMI error types
-from pysnmp.proto.secmod import rfc2786 as _dh_core
-from pysnmp.smi import error as _smi_error
+from pysnmp.proto.secmod import rfc2786 as _dh_core  # noqa: E402
+from pysnmp.smi import error as _smi_error  # noqa: E402
 
 # MODULE-IDENTITY
 
@@ -121,7 +121,7 @@ class DHKeyChange(TextualConvention, OctetString):
 # Per-user DH agent state: inst_id_tuple -> (private_int, public_bytes)
 _dh_agent_state: dict = {}
 
-# Pending write state: inst_id_tuple -> (new_pub_bytes, new_key_bytes, new_priv_int)
+# Pending write state: (inst_id_tuple, is_auth) -> (new_pub_bytes, new_key_bytes, new_priv_int)
 _pending_dh: dict = {}
 
 # Auth key sizes by auth-protocol OID tuple (RFC 3414, RFC 7860)
@@ -226,6 +226,35 @@ class DHKeyChangeColumn(MibTableColumn):
     # Subclasses set this to False for priv-key columns.
     _IS_AUTH: bool = True
 
+    # Own* columns may only be written by the user the row belongs to.
+    _IS_OWN: bool = False
+
+    def _pending_key(self, inst_id: tuple) -> tuple:
+        # Auth and priv changes of the same row must not share state.
+        return (inst_id, self._IS_AUTH)
+
+    def _check_requester(self, name: tuple, inst_id: tuple, **context) -> None:
+        """Require the requester to own the row targeted by an Own* column."""
+        if not self._IS_OWN:
+            return
+
+        try:
+            snmp_engine = context["snmpEngine"]
+            exec_ctx = snmp_engine.observer.get_execution_context(
+                "rfc3412.receiveMessage:request"
+            )
+            requester = str(exec_ctx["securityName"])
+            (entry,) = mibBuilder.import_symbols(
+                "SNMP-USER-BASED-SM-MIB", "usmUserEntry"
+            )
+            # usmUserSecurityName is column 3
+            owner = str(entry.getNode(entry.name + (3,) + inst_id).syntax)
+        except Exception:
+            requester = owner = None
+
+        if requester is None or requester != owner:
+            raise _smi_error.AuthorizationError(name=name, idx=context.get("idx"))
+
     def _sync_public(self, name: tuple, **context) -> None:
         """Ensure the MibScalarInstance stores the current agent DH public value."""
         inst_id = name[len(self.name):]
@@ -261,6 +290,7 @@ class DHKeyChangeColumn(MibTableColumn):
         inst_id = name[len(self.name):]
 
         if val is not None:
+            self._check_requester(name, inst_id, **context)
             val_bytes = bytes(val)
             params = _get_dh_params()
             p_byte_len = (params.p.bit_length() + 7) // 8
@@ -277,7 +307,10 @@ class DHKeyChangeColumn(MibTableColumn):
 
             # Compute DH shared secret and new key
             current_priv, _ = _dh_agent_state[inst_id]
-            shared = _dh_core.compute_shared_secret(params, current_priv, mgr_pub)
+            try:
+                shared = _dh_core.compute_shared_secret(params, current_priv, mgr_pub)
+            except ValueError:
+                raise _smi_error.WrongValueError(name=name, idx=context.get("idx"))
 
             if self._IS_AUTH:
                 proto = _get_user_auth_protocol(inst_id)
@@ -293,7 +326,7 @@ class DHKeyChangeColumn(MibTableColumn):
             new_pub_bytes = _dh_core.int_to_bytes(new_pub_int, p_byte_len)
 
             # Stash for writeCommit
-            _pending_dh[inst_id] = (new_pub_bytes, new_key, new_priv)
+            _pending_dh[self._pending_key(inst_id)] = (new_pub_bytes, new_key, new_priv)
 
             # Let the parent set __newSyntax = new_pub_bytes (for writeCommit)
             return MibTableColumn.writeTest(
@@ -306,8 +339,8 @@ class DHKeyChangeColumn(MibTableColumn):
         name, val = varBind
         inst_id = name[len(self.name):]
 
-        if inst_id in _pending_dh:
-            new_pub_bytes, new_key, new_priv = _pending_dh[inst_id]
+        if self._pending_key(inst_id) in _pending_dh:
+            new_pub_bytes, new_key, new_priv = _pending_dh[self._pending_key(inst_id)]
             # Apply the new key
             if new_key:
                 if self._IS_AUTH:
@@ -322,13 +355,13 @@ class DHKeyChangeColumn(MibTableColumn):
     def writeCleanup(self, varBind, **context):  # noqa: N802
         name, val = varBind
         inst_id = name[len(self.name):]
-        _pending_dh.pop(inst_id, None)
+        _pending_dh.pop(self._pending_key(inst_id), None)
         MibTableColumn.writeCleanup(self, varBind, **context)
 
     def writeUndo(self, varBind, **context):  # noqa: N802
         name, val = varBind
         inst_id = name[len(self.name):]
-        _pending_dh.pop(inst_id, None)
+        _pending_dh.pop(self._pending_key(inst_id), None)
         MibTableColumn.writeUndo(self, varBind, **context)
 
 
@@ -338,6 +371,14 @@ class _DHAuthKeyChangeColumn(DHKeyChangeColumn):
 
 class _DHPrivKeyChangeColumn(DHKeyChangeColumn):
     _IS_AUTH = False
+
+
+class _DHOwnAuthKeyChangeColumn(_DHAuthKeyChangeColumn):
+    _IS_OWN = True
+
+
+class _DHOwnPrivKeyChangeColumn(_DHPrivKeyChangeColumn):
+    _IS_OWN = True
 
 
 # ---------------------------------------------------------------------------
@@ -372,7 +413,7 @@ usmDHUserAuthKeyChange = _DHAuthKeyChangeColumn(
 )
 usmDHUserAuthKeyChange.setMaxAccess("read-create")
 
-usmDHUserOwnAuthKeyChange = _DHAuthKeyChangeColumn(
+usmDHUserOwnAuthKeyChange = _DHOwnAuthKeyChangeColumn(
     (1, 3, 6, 1, 3, 101, 1, 1, 2, 1, 2),
     DHKeyChange(),
 )
@@ -384,7 +425,7 @@ usmDHUserPrivKeyChange = _DHPrivKeyChangeColumn(
 )
 usmDHUserPrivKeyChange.setMaxAccess("read-create")
 
-usmDHUserOwnPrivKeyChange = _DHPrivKeyChangeColumn(
+usmDHUserOwnPrivKeyChange = _DHOwnPrivKeyChangeColumn(
     (1, 3, 6, 1, 3, 101, 1, 1, 2, 1, 4),
     DHKeyChange(),
 )

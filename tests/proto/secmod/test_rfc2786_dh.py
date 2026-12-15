@@ -277,3 +277,82 @@ class TestDhMib:
 
         _, val_after = col.readGet((oid, col.syntax), snmpEngine=snmpEngine)
         assert bytes(val_after) != agent_pub  # new public after key rotation
+
+
+# ---------------------------------------------------------------------------
+# Hardening: invalid public values and Own* column ownership
+# ---------------------------------------------------------------------------
+
+
+class TestDhValidation:
+    @pytest.mark.parametrize("which", ["zero", "one", "p-1", "p", "p+1"])
+    def test_invalid_public_value_rejected(self, which):
+        params = dh.get_default_parameters()
+        p = params.p
+        value = {"zero": 0, "one": 1, "p-1": p - 1, "p": p, "p+1": p + 1}[which]
+        p_len = (p.bit_length() + 7) // 8
+        priv, _ = dh.generate_key_pair(params)
+        with pytest.raises(ValueError):
+            dh.compute_shared_secret(params, priv, value.to_bytes(p_len + 1, "big"))
+
+    def test_zero_manager_public_rejected_by_mib(self):
+        from pysnmp.smi.error import WrongValueError
+
+        snmpEngine = _make_usm_engine_with_sha_user()
+        mb = snmpEngine.get_mib_builder()
+        (usmUserEntry,) = mb.import_symbols("SNMP-USER-BASED-SM-MIB", "usmUserEntry")
+        (snmpEngineID,) = mb.import_symbols("__SNMP-FRAMEWORK-MIB", "snmpEngineID")
+        idx = usmUserEntry.getInstIdFromIndices(snmpEngineID.syntax, "testUser")
+        (col,) = mb.import_symbols("SNMP-USM-DH-OBJECTS-MIB", "usmDHUserAuthKeyChange")
+        oid = col.name + idx
+        _, val = col.readGet((oid, col.syntax), snmpEngine=snmpEngine)
+        p_len = (dh.get_default_parameters().p.bit_length() + 7) // 8
+        bad = col.syntax.clone(bytes(val) + bytes(p_len))
+        with pytest.raises(WrongValueError):
+            col.writeTest((oid, bad), snmpEngine=snmpEngine)
+
+
+class TestDhOwnColumns:
+    def _setup(self, requester):
+        from unittest import mock
+
+        snmpEngine = _make_usm_engine_with_sha_user()
+        mb = snmpEngine.get_mib_builder()
+        (usmUserEntry,) = mb.import_symbols("SNMP-USER-BASED-SM-MIB", "usmUserEntry")
+        (snmpEngineID,) = mb.import_symbols("__SNMP-FRAMEWORK-MIB", "snmpEngineID")
+        idx = usmUserEntry.getInstIdFromIndices(snmpEngineID.syntax, "testUser")
+        (col,) = mb.import_symbols(
+            "SNMP-USM-DH-OBJECTS-MIB", "usmDHUserOwnAuthKeyChange"
+        )
+        oid = col.name + idx
+        _, val = col.readGet((oid, col.syntax), snmpEngine=snmpEngine)
+        params = dh.get_default_parameters()
+        p_len = (params.p.bit_length() + 7) // 8
+        _, mgr_pub = dh.generate_key_pair(params)
+        value = col.syntax.clone(bytes(val) + dh.int_to_bytes(mgr_pub, p_len))
+        patcher = mock.patch.object(
+            snmpEngine.observer,
+            "get_execution_context",
+            return_value={"securityName": requester},
+        )
+        return snmpEngine, col, oid, value, patcher
+
+    def test_other_user_cannot_change_own_key(self):
+        from pysnmp.smi.error import AuthorizationError
+
+        snmpEngine, col, oid, value, patcher = self._setup("attacker")
+        with patcher, pytest.raises(AuthorizationError):
+            col.writeTest((oid, value), snmpEngine=snmpEngine)
+
+    def test_user_can_change_own_key(self):
+        snmpEngine, col, oid, value, patcher = self._setup("testUser")
+        with patcher:
+            col.writeTest((oid, value), snmpEngine=snmpEngine)
+            col.writeCleanup((oid, value), snmpEngine=snmpEngine)
+
+    def test_own_column_without_request_context_is_denied(self):
+        from pysnmp.smi.error import AuthorizationError
+
+        snmpEngine, col, oid, value, patcher = self._setup("testUser")
+        with pytest.raises(AuthorizationError):
+            col.writeTest((oid, value))

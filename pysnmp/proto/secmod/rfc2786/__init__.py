@@ -211,6 +211,9 @@ def compute_shared_secret(
     """
     p = params.p
     manager_public_int = bytes_to_int(manager_public_bytes)
+    # RFC 2631 section 2.1.5: reject values that yield a predictable secret.
+    if not 2 <= manager_public_int <= p - 2:
+        raise ValueError("Invalid Diffie-Hellman public value")
     shared_int = pow(manager_public_int, agent_private_int, p)
     p_byte_len = (p.bit_length() + 7) // 8
     return int_to_bytes(shared_int, p_byte_len)
