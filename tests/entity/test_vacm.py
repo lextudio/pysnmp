@@ -254,3 +254,156 @@ def test_verify_access_treats_returned_error_as_denial():
         )
 
     assert denied is True
+
+
+# ---------------------------------------------------------------------------
+# Access row selection follows RFC 3415 section 3.2.5 / vacmAccessTable
+# ---------------------------------------------------------------------------
+
+_SYS_CONTACT = (1, 3, 6, 1, 2, 1, 1, 4, 0)
+
+
+def _check(snmpEngine, model, level, view_type="read", name="sec"):
+    acm = snmpEngine.access_control_model[3]
+    acm.is_access_allowed(
+        snmpEngine,
+        model,
+        rfc1902.OctetString(name),
+        level,
+        view_type,
+        rfc1902.OctetString(b""),
+        _SYS_CONTACT,
+    )
+
+
+def _engine_with_access_rows(rows, models=(2, 3)):
+    """One group for *models*, one access row per (model, level) in *rows*."""
+    snmpEngine = engine.SnmpEngine()
+    config.add_context(snmpEngine, b"")
+    for model in models:
+        config.add_vacm_group(snmpEngine, "g", model, "sec")
+    for model, level, view, *subtree in rows:
+        config.add_vacm_access(
+            snmpEngine, "g", b"", model, level, "exact", view, "", ""
+        )
+        config.add_vacm_view(
+            snmpEngine,
+            view,
+            "included",
+            subtree[0] if subtree else (1, 3, 6, 1, 2, 1),
+            b"",
+        )
+    rfc3413_context.SnmpContext(snmpEngine)
+    return snmpEngine
+
+
+def test_lower_level_request_does_not_use_higher_level_row():
+    from pysnmp.proto import error
+
+    snmpEngine = _engine_with_access_rows([(3, 3, "v-priv")])
+    _check(snmpEngine, 3, 3)
+    with pytest.raises(error.StatusInformation):
+        _check(snmpEngine, 3, 2)
+    with pytest.raises(error.StatusInformation):
+        _check(snmpEngine, 3, 1)
+
+
+def test_higher_level_request_may_use_lower_level_row():
+    snmpEngine = _engine_with_access_rows([(3, 1, "v-noauth")])
+    _check(snmpEngine, 3, 2)
+    _check(snmpEngine, 3, 3)
+
+
+def test_other_security_model_does_not_use_row():
+    from pysnmp.proto import error
+
+    snmpEngine = _engine_with_access_rows([(3, 3, "v-usm")])
+    for model in (1, 2):
+        with pytest.raises(error.StatusInformation):
+            _check(snmpEngine, model, 3)
+
+
+def test_any_security_model_row_matches_every_model():
+    snmpEngine = _engine_with_access_rows([(0, 1, "v-any")], models=(1, 2, 3))
+    for model in (1, 2, 3):
+        _check(snmpEngine, model, 1)
+
+
+def test_specific_model_row_preferred_over_any():
+    from pysnmp.proto import error
+
+    # the 'any' row grants sysContact, the model-2 row does not
+    snmpEngine = _engine_with_access_rows(
+        [(0, 1, "v-any"), (2, 1, "v-v2c", (1, 3, 6, 1, 4))], models=(2, 3)
+    )
+    _check(snmpEngine, 3, 1)
+    with pytest.raises(error.StatusInformation):
+        _check(snmpEngine, 2, 1)
+
+
+def _set_not_in_service(snmpEngine, symbol, entry_name, cook_args, column):
+    """Mimic a committed RowStatus write: new value and a bumped branch id."""
+    mb = snmpEngine.get_mib_builder()
+    (entry,) = mb.import_symbols("SNMP-VIEW-BASED-ACM-MIB", entry_name)
+    (status,) = mb.import_symbols("SNMP-VIEW-BASED-ACM-MIB", symbol)
+    idx = entry.getInstIdFromIndices(*cook_args)
+    node = status.getNode(status.name + idx)
+    node.syntax = node.syntax.clone(2)  # notInService
+    status.branchVersionId += 1
+
+
+def test_inactive_security_to_group_row_is_ignored():
+    from pysnmp.proto import error
+
+    snmpEngine = _engine_with_access_rows([(3, 1, "v-noauth")], models=(3,))
+    _check(snmpEngine, 3, 1)
+
+    _set_not_in_service(
+        snmpEngine,
+        "vacmSecurityToGroupStatus",
+        "vacmSecurityToGroupEntry",
+        (3, "sec"),
+        5,
+    )
+    with pytest.raises(error.StatusInformation):
+        _check(snmpEngine, 3, 1)
+
+
+def test_inactive_view_tree_family_row_is_ignored():
+    from pysnmp.proto import error
+
+    snmpEngine = _engine_with_access_rows([(3, 1, "v-noauth")], models=(3,))
+    _check(snmpEngine, 3, 1)
+
+    _set_not_in_service(
+        snmpEngine,
+        "vacmViewTreeFamilyStatus",
+        "vacmViewTreeFamilyEntry",
+        ("v-noauth", (1, 3, 6, 1, 2, 1)),
+        6,
+    )
+    with pytest.raises(error.StatusInformation):
+        _check(snmpEngine, 3, 1)
+
+
+def test_inactive_community_row_does_not_authenticate():
+    from pysnmp.proto import error
+    from pysnmp.proto.secmod.rfc2576 import SnmpV2cSecurityModel
+
+    snmpEngine = engine.SnmpEngine()
+    config.add_v1_system(snmpEngine, "idx", "public")
+    model = SnmpV2cSecurityModel()
+    community = rfc1902.OctetString("public")
+
+    assert model._com2sec(snmpEngine, community, ("127.0.0.1", 1))
+
+    mb = snmpEngine.get_mib_builder()
+    (entry,) = mb.import_symbols("SNMP-COMMUNITY-MIB", "snmpCommunityEntry")
+    (status,) = mb.import_symbols("SNMP-COMMUNITY-MIB", "snmpCommunityStatus")
+    idx = entry.getInstIdFromIndices("idx")
+    node = status.getNode(status.name + idx)
+    node.syntax = node.syntax.clone(2)  # notInService
+    status.branchVersionId += 1
+
+    with pytest.raises(error.StatusInformation):
+        model._com2sec(snmpEngine, community, ("127.0.0.1", 1))

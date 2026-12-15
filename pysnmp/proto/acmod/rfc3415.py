@@ -124,9 +124,18 @@ class Vacm:
                     continue
 
                 for model, levels in models.items():
+                    # vacmAccessSecurityModel must match or be 'any' (0)
+                    if model != securityModel and model != 0:
+                        continue
+
                     for level, viewName in levels.items():
+                        # vacmAccessSecurityLevel must not exceed the
+                        # security level of the request
+                        if level > securityLevel:
+                            continue
+
                         # priorities:
-                        # - matching securityModel
+                        # - matching securityModel (over 'any')
                         # - exact context name match
                         # - longer partial match
                         # - highest securityLevel
@@ -137,7 +146,7 @@ class Vacm:
         if not candidates:
             raise error.StatusInformation(errorIndication=errind.notInView)
 
-        candidates.sort()
+        candidates.sort(key=lambda candidate: candidate[0], reverse=True)
 
         rating, viewName = candidates[0]
         return viewName
@@ -215,11 +224,21 @@ class Vacm:
             "SNMP-VIEW-BASED-ACM-MIB", "vacmGroupName"
         )
 
-        if self._groupNameBranchId != vacmGroupName.branchVersionId:
-            (vacmSecurityToGroupEntry,) = snmpEngine.get_mib_builder().import_symbols(  # type: ignore
-                "SNMP-VIEW-BASED-ACM-MIB", "vacmSecurityToGroupEntry"
+        (vacmSecurityToGroupEntry, vacmSecurityToGroupStatus) = (
+            snmpEngine.get_mib_builder().import_symbols(  # type: ignore
+                "SNMP-VIEW-BASED-ACM-MIB",
+                "vacmSecurityToGroupEntry",
+                "vacmSecurityToGroupStatus",
             )
+        )
 
+        # a RowStatus change must invalidate the map as well
+        groupBranchId = (
+            vacmGroupName.branchVersionId,
+            vacmSecurityToGroupStatus.branchVersionId,
+        )
+
+        if self._groupNameBranchId != groupBranchId:
             self._groupNameMap.clear()
 
             nextMibNode = vacmGroupName
@@ -233,11 +252,20 @@ class Vacm:
 
                 instId = nextMibNode.name[len(vacmGroupName.name) :]
 
+                # only active rows take part in access control
+                if (
+                    vacmSecurityToGroupStatus.getNode(
+                        vacmSecurityToGroupStatus.name + instId
+                    ).syntax
+                    != 1
+                ):
+                    continue
+
                 indices = vacmSecurityToGroupEntry.getIndicesFromInstId(instId)
 
                 self._groupNameMap[indices] = nextMibNode.syntax
 
-            self._groupNameBranchId = vacmGroupName.branchVersionId
+            self._groupNameBranchId = groupBranchId
 
         # 3.2.2
         indices = securityModel, securityName
@@ -333,7 +361,17 @@ class Vacm:
             "SNMP-VIEW-BASED-ACM-MIB", "vacmViewTreeFamilyViewName"
         )
 
-        if self._viewTreeBranchId != vacmViewTreeFamilyViewName.branchVersionId:
+        (vacmViewTreeFamilyStatus,) = snmpEngine.get_mib_builder().import_symbols(  # type: ignore
+            "SNMP-VIEW-BASED-ACM-MIB", "vacmViewTreeFamilyStatus"
+        )
+
+        # a RowStatus change must invalidate the map as well
+        viewTreeBranchId = (
+            vacmViewTreeFamilyViewName.branchVersionId,
+            vacmViewTreeFamilyStatus.branchVersionId,
+        )
+
+        if self._viewTreeBranchId != viewTreeBranchId:
             (
                 vacmViewTreeFamilySubtree,
                 vacmViewTreeFamilyMask,
@@ -360,10 +398,19 @@ class Vacm:
                 except NoSuchInstanceError:
                     break
 
+                instId = nextMibNode.name[len(vacmViewTreeFamilyViewName.name) :]
+
+                # only active rows take part in access control
+                if (
+                    vacmViewTreeFamilyStatus.getNode(
+                        vacmViewTreeFamilyStatus.name + instId
+                    ).syntax
+                    != 1
+                ):
+                    continue
+
                 if nextMibNode.syntax not in self._viewTreeMap:
                     self._viewTreeMap[nextMibNode.syntax] = []
-
-                instId = nextMibNode.name[len(vacmViewTreeFamilyViewName.name) :]
 
                 subtree = vacmViewTreeFamilySubtree.getNode(
                     vacmViewTreeFamilySubtree.name + instId
@@ -402,7 +449,7 @@ class Vacm:
             for entries in self._viewTreeMap.values():
                 entries.sort(key=lambda x: (len(x[0]), x[0]))
 
-            self._viewTreeBranchId = vacmViewTreeFamilyViewName.branchVersionId
+            self._viewTreeBranchId = viewTreeBranchId
 
         # 3.2.5a
         indices = viewName

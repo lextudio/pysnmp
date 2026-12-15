@@ -101,7 +101,17 @@ class SnmpV1SecurityModel(base.AbstractSecurityModel):
         (snmpCommunityName,) = snmpEngine.get_mib_builder().import_symbols(
             "SNMP-COMMUNITY-MIB", "snmpCommunityName"
         )
-        if self.__securityBranchId != snmpCommunityName.branchVersionId:
+        (snmpCommunityStatus,) = snmpEngine.get_mib_builder().import_symbols(
+            "SNMP-COMMUNITY-MIB", "snmpCommunityStatus"
+        )
+
+        # a RowStatus change must invalidate the map as well
+        securityBranchId = (
+            snmpCommunityName.branchVersionId,
+            snmpCommunityStatus.branchVersionId,
+        )
+
+        if self.__securityBranchId != securityBranchId:
             (
                 snmpCommunitySecurityName,
                 snmpCommunityContextEngineId,
@@ -125,6 +135,15 @@ class SnmpV1SecurityModel(base.AbstractSecurityModel):
                     break
 
                 instId = nextMibNode.name[len(snmpCommunityName.name) :]
+
+                # only active rows take part in authentication
+                if (
+                    snmpCommunityStatus.getNode(
+                        snmpCommunityStatus.name + instId
+                    ).syntax
+                    != 1
+                ):
+                    continue
 
                 _securityName = snmpCommunitySecurityName.getNode(
                     snmpCommunitySecurityName.name + instId
@@ -151,7 +170,7 @@ class SnmpV1SecurityModel(base.AbstractSecurityModel):
                     )
                     continue
 
-            self.__securityBranchId = snmpCommunityName.branchVersionId
+            self.__securityBranchId = securityBranchId
 
             debug.logger & debug.FLAG_SM and debug.logger(
                 "_sec2com: built securityName to communityName map, version {}: {}".format(
@@ -317,10 +336,19 @@ class SnmpV1SecurityModel(base.AbstractSecurityModel):
                 )
             )
 
-        (snmpCommunityName,) = snmpEngine.get_mib_builder().import_symbols(
-            "SNMP-COMMUNITY-MIB", "snmpCommunityName"
+        (snmpCommunityName, snmpCommunityStatus) = (
+            snmpEngine.get_mib_builder().import_symbols(
+                "SNMP-COMMUNITY-MIB", "snmpCommunityName", "snmpCommunityStatus"
+            )
         )
-        if self.__communityBranchId != snmpCommunityName.branchVersionId:
+
+        # a RowStatus change must invalidate the map as well
+        communityBranchId = (
+            snmpCommunityName.branchVersionId,
+            snmpCommunityStatus.branchVersionId,
+        )
+
+        if self.__communityBranchId != communityBranchId:
             (
                 snmpCommunitySecurityName,
                 snmpCommunityContextEngineId,
@@ -347,6 +375,15 @@ class SnmpV1SecurityModel(base.AbstractSecurityModel):
                     break
 
                 instId = nextMibNode.name[len(snmpCommunityName.name) :]
+
+                # only active rows take part in authentication
+                if (
+                    snmpCommunityStatus.getNode(
+                        snmpCommunityStatus.name + instId
+                    ).syntax
+                    != 1
+                ):
+                    continue
 
                 securityName = snmpCommunitySecurityName.getNode(
                     snmpCommunitySecurityName.name + instId
@@ -389,7 +426,7 @@ class SnmpV1SecurityModel(base.AbstractSecurityModel):
                     )
                     continue
 
-            self.__communityBranchId = snmpCommunityName.branchVersionId
+            self.__communityBranchId = communityBranchId
 
             debug.logger & debug.FLAG_SM and debug.logger(
                 "_com2sec: built communityName to tag map (securityModel {}), version {}: {}".format(
