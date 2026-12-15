@@ -273,7 +273,7 @@ class CommandResponderBase:
         )
 
         try:
-            snmpEngine.access_control_model[cls.ACM_ID].is_access_allowed(
+            result = snmpEngine.access_control_model[cls.ACM_ID].is_access_allowed(
                 snmpEngine,
                 securityModel,
                 securityName,
@@ -282,6 +282,10 @@ class CommandResponderBase:
                 contextName,
                 name,
             )
+            # Access control models signal denial by raising; treat any
+            # returned error object as a denial instead of silently allowing.
+            if isinstance(result, error.StatusInformation):
+                raise result
 
         # Map ACM errors onto SMI ones
         except error.StatusInformation:

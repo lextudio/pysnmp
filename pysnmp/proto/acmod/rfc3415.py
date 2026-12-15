@@ -411,7 +411,7 @@ class Vacm:
             entries = self._viewTreeMap[indices]
 
         except KeyError:
-            return error.StatusInformation(errorIndication=errind.notInView)
+            raise error.StatusInformation(errorIndication=errind.notInView)
 
         accessAllowed = False
 

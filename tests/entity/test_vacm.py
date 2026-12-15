@@ -13,6 +13,7 @@ import pytest
 from pysnmp.carrier.asyncio.dgram import udp
 from pysnmp.entity import config, engine
 from pysnmp.entity.rfc3413 import cmdrsp, context as rfc3413_context
+from pysnmp.proto import rfc1902
 from pysnmp.hlapi.v3arch.asyncio import (
     CommunityData,
     ContextData,
@@ -182,3 +183,74 @@ def test_vacm_context_table_no_leak_repeated_add_delete():
         )
 
     assert _count_vacm_contexts(snmpEngine) == 0
+
+
+# ---------------------------------------------------------------------------
+# A missing view must deny access (RFC 3415 section 3.2.5)
+# ---------------------------------------------------------------------------
+
+
+def _make_read_only_engine() -> engine.SnmpEngine:
+    snmpEngine = engine.SnmpEngine()
+    config.add_v1_system(snmpEngine, "ro", "ro")
+    config.add_vacm_user(
+        snmpEngine, 2, "ro", "noAuthNoPriv", readSubTree=(1, 3, 6, 1, 2, 1)
+    )
+    rfc3413_context.SnmpContext(snmpEngine)
+    return snmpEngine
+
+
+def test_read_only_user_write_view_is_denied():
+    """add_vacm_user() without writeSubTree must not allow writes."""
+    from pysnmp.proto import errind, error
+
+    snmpEngine = _make_read_only_engine()
+    acm = snmpEngine.access_control_model[3]
+    name = (1, 3, 6, 1, 2, 1, 1, 4, 0)
+
+    # The command responder passes pyasn1 objects, not plain Python values.
+    security_name = rfc1902.OctetString("ro")
+    context_name = rfc1902.OctetString(b"")
+
+    acm.is_access_allowed(snmpEngine, 2, security_name, 1, "read", context_name, name)
+
+    with pytest.raises(error.StatusInformation) as exc:
+        acm.is_access_allowed(
+            snmpEngine, 2, security_name, 1, "write", context_name, name
+        )
+    assert exc.value["errorIndication"] == errind.notInView
+
+
+def test_verify_access_treats_returned_error_as_denial():
+    """A returned StatusInformation must be treated as a denial."""
+    from unittest import mock
+
+    from pysnmp.proto import errind, error
+
+    snmpEngine = _make_read_only_engine()
+    returned = error.StatusInformation(errorIndication=errind.notInView)
+    exec_ctx = {
+        "securityModel": 2,
+        "securityName": "ro",
+        "securityLevel": 1,
+        "contextName": b"",
+        "pdu": mock.Mock(**{"getTagSet.return_value": None}),
+    }
+
+    with (
+        mock.patch.object(
+            snmpEngine.observer, "get_execution_context", return_value=exec_ctx
+        ),
+        mock.patch.object(
+            type(snmpEngine.access_control_model[3]),
+            "is_access_allowed",
+            return_value=returned,
+        ),
+    ):
+        denied = cmdrsp.CommandResponderBase.verify_access(
+            "write",
+            ((1, 3, 6, 1, 2, 1, 1, 4, 0), None),
+            snmpEngine=snmpEngine,
+        )
+
+    assert denied is True
