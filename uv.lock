@@ -925,7 +925,7 @@ wheels = [
 
 [[package]]
 name = "pysnmp"
-version = "7.1.36"
+version = "7.1.37"
 source = { editable = "." }
 dependencies = [
     { name = "pyasn1" },

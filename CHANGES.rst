@@ -1,4 +1,16 @@
-.. current-version: 7.1.36 (managed by bump2version)
+.. current-version: 7.1.37 (managed by bump2version)
+
+Revision 7.1.37, released on Dec 15, 2026
+-----------------------------------------
+
+- Fixed security issues in access control: requests were allowed when an
+  access entry named a view without any rows, such as a read-only user
+  without a write subtree.
+- Fixed access entries of another security model or a higher security level
+  being used, and inactive rows still taking effect. Setting a row to
+  notInService now takes it out of service.
+- Fixed Diffie-Hellman key changes accepting invalid public values and one
+  user changing another user's keys.
 
 Revision 7.1.36, released on Dec 11, 2026
 -----------------------------------------
