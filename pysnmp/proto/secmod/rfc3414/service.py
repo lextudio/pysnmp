@@ -211,7 +211,7 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
     def __check_user_active(usmUserEntry, tblIdx):
         # Not the same as a missing user: no other row may replace this one
         usmUserStatus = usmUserEntry.getNode(usmUserEntry.name + (13,) + tblIdx).syntax
-        if usmUserStatus != 1:
+        if not usmUserStatus.hasValue() or usmUserStatus != 1:
             raise UserNotActiveError()
 
     @staticmethod

@@ -104,7 +104,7 @@ pysnmpUsmDiscoverable = MibScalar(
     .subtype(subtypeSpec=ConstraintsUnion(SingleValueConstraint(0, 1)))
     .clone(namedValues=NamedValues(("notDiscoverable", 0), ("discoverable", 1)))
     .clone("discoverable"),
-).setMaxAccess(")")
+).setMaxAccess("not-accessible")
 if mibBuilder.loadTexts:
     pysnmpUsmDiscoverable.setStatus("current")
 if mibBuilder.loadTexts:

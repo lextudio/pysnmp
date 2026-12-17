@@ -257,19 +257,6 @@ def add_v3_user(
     # Load clone-from (may not be needed)
     (zeroDotZero,) = mibBuilder.import_symbols("SNMPv2-SMI", "zeroDotZero")  # type: ignore
 
-    snmpEngine.message_dispatcher.mib_instrum_controller.write_variables(
-        (usmUserEntry.name + (13,) + tblIdx1, "destroy"), **dict(snmpEngine=snmpEngine)
-    )
-    snmpEngine.message_dispatcher.mib_instrum_controller.write_variables(
-        (usmUserEntry.name + (2,) + tblIdx1, userName),
-        (usmUserEntry.name + (3,) + tblIdx1, securityName),
-        (usmUserEntry.name + (4,) + tblIdx1, zeroDotZero.name),
-        (usmUserEntry.name + (5,) + tblIdx1, authProtocol),
-        (usmUserEntry.name + (8,) + tblIdx1, privProtocol),
-        (usmUserEntry.name + (13,) + tblIdx1, "createAndGo"),
-        **dict(snmpEngine=snmpEngine),
-    )
-
     if authProtocol not in AUTH_SERVICES:
         raise error.PySnmpError(f"Unknown auth protocol {authProtocol}")
 
@@ -313,6 +300,21 @@ def add_v3_user(
         localPrivKey = PRIV_SERVICES[privProtocol].localize_key(
             authProtocol, masterPrivKey, securityEngineId
         )
+
+    # Only a user whose keys are fine gets a row
+
+    snmpEngine.message_dispatcher.mib_instrum_controller.write_variables(
+        (usmUserEntry.name + (13,) + tblIdx1, "destroy"), **dict(snmpEngine=snmpEngine)
+    )
+    snmpEngine.message_dispatcher.mib_instrum_controller.write_variables(
+        (usmUserEntry.name + (2,) + tblIdx1, userName),
+        (usmUserEntry.name + (3,) + tblIdx1, securityName),
+        (usmUserEntry.name + (4,) + tblIdx1, zeroDotZero.name),
+        (usmUserEntry.name + (5,) + tblIdx1, authProtocol),
+        (usmUserEntry.name + (8,) + tblIdx1, privProtocol),
+        (usmUserEntry.name + (13,) + tblIdx1, "createAndGo"),
+        **dict(snmpEngine=snmpEngine),
+    )
 
     # Commit only the keys we have
 

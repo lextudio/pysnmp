@@ -8,10 +8,14 @@ from hashlib import md5, sha1
 
 from pyasn1.type import univ
 
+from pysnmp.proto import error
+
 
 def hash_passphrase(passphrase, hashFunc) -> univ.OctetString:
     """Return hash of passphrase using hashFunc hash function."""
     passphrase = univ.OctetString(passphrase).asOctets()
+    if not passphrase:
+        raise error.ProtocolError("The passphrase must not be empty")
     # noinspection PyDeprecation,PyCallingNonCallable
     hasher = hashFunc()
     ringBuffer = passphrase * (64 // len(passphrase) + 1)

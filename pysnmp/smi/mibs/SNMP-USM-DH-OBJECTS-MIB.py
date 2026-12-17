@@ -125,6 +125,10 @@ _dh_agent_state: dict = {}
 # Pending write state: (inst_id_tuple, is_auth) -> (new_pub_bytes, new_key_bytes, new_priv_int)
 _pending_dh: dict = {}
 
+# What a commit has replaced, for writeUndo:
+# (inst_id_tuple, is_auth) -> (DH agent state, key)
+_replaced_dh: dict = {}
+
 # Auth key sizes by auth-protocol OID tuple (RFC 3414, RFC 7860)
 _AUTH_KEY_SIZES: dict = {
     (1, 3, 6, 1, 6, 3, 10, 1, 1, 2): 16,   # usmHMACMD5AuthProtocol
@@ -140,9 +144,10 @@ _PRIV_KEY_SIZES: dict = {
     (1, 3, 6, 1, 6, 3, 10, 1, 2, 2): 16,           # usmDESPrivProtocol
     (1, 3, 6, 1, 6, 3, 10, 1, 2, 3): 32,           # usm3DESEDEPrivProtocol
     (1, 3, 6, 1, 6, 3, 10, 1, 2, 4): 16,           # usmAesCfb128Protocol
-    (1, 3, 6, 1, 4, 1, 9, 12, 6, 1, 1): 24,        # AES-192 (Cisco ESO)
-    (1, 3, 6, 1, 4, 1, 9, 12, 6, 1, 2): 32,        # AES-256 (Cisco ESO)
-    # Blumenthal variants (same OIDs as above in some implementations)
+    (1, 3, 6, 1, 4, 1, 9, 12, 6, 1, 1): 24,        # AES-192 (Blumenthal)
+    (1, 3, 6, 1, 4, 1, 9, 12, 6, 1, 2): 32,        # AES-256 (Blumenthal)
+    (1, 3, 6, 1, 4, 1, 9, 12, 6, 1, 101): 24,      # AES-192 (Reeder)
+    (1, 3, 6, 1, 4, 1, 9, 12, 6, 1, 102): 32,      # AES-256 (Reeder)
 }
 
 
@@ -191,6 +196,16 @@ def _get_user_priv_protocol(inst_id: tuple) -> tuple:
         return tuple(node.syntax)
     except Exception:
         return ()
+
+
+def _get_user_key(inst_id: tuple, is_auth: bool) -> "bytes | None":
+    """Return the localized key of the user at *inst_id*, if any."""
+    try:
+        (key_entry,) = mibBuilder.import_symbols("PYSNMP-USM-MIB", "pysnmpUsmKeyEntry")
+        name = key_entry.name + (1 if is_auth else 2,) + inst_id
+        return bytes(key_entry.getNode(name).syntax)
+    except Exception:
+        return None
 
 
 def _update_user_auth_key(inst_id: tuple, key_bytes: bytes) -> None:
@@ -339,6 +354,13 @@ class DHKeyChangeColumn(MibTableColumn):
 
         if self._pending_key(inst_id) in _pending_dh:
             new_pub_bytes, new_key, new_priv = _pending_dh[self._pending_key(inst_id)]
+            _replaced_dh.setdefault(
+                self._pending_key(inst_id),
+                (
+                    _dh_agent_state.get(inst_id),
+                    _get_user_key(inst_id, self._IS_AUTH),
+                ),
+            )
             # Apply the new key
             if new_key:
                 if self._IS_AUTH:
@@ -354,12 +376,21 @@ class DHKeyChangeColumn(MibTableColumn):
         name, val = varBind
         inst_id = name[len(self.name):]
         _pending_dh.pop(self._pending_key(inst_id), None)
+        _replaced_dh.pop(self._pending_key(inst_id), None)
         MibTableColumn.writeCleanup(self, varBind, **context)
 
     def writeUndo(self, varBind, **context):  # noqa: N802
         name, val = varBind
         inst_id = name[len(self.name):]
         _pending_dh.pop(self._pending_key(inst_id), None)
+        state, key = _replaced_dh.pop(self._pending_key(inst_id), (None, None))
+        if state is not None:
+            _dh_agent_state[inst_id] = state
+        if key is not None:
+            if self._IS_AUTH:
+                _update_user_auth_key(inst_id, key)
+            else:
+                _update_user_priv_key(inst_id, key)
         MibTableColumn.writeUndo(self, varBind, **context)
 
 

@@ -21,10 +21,15 @@ from pysnmp.hlapi.v3arch.asyncio import (
     get_cmd,
     set_cmd,
 )
-from pysnmp.proto import errind, rfc1902
+from pysnmp.proto import errind, error, rfc1902
+from pysnmp.proto.secmod import rfc2786
 from pysnmp.proto.secmod.rfc3414 import keychange, localkey
+from pysnmp.smi.error import CommitFailedError, NoSuchInstanceError
 
 USER_ENTRY = (1, 3, 6, 1, 6, 3, 15, 1, 2, 2, 1)
+CLONE_FROM, AUTH_PROTOCOL, PRIV_PROTOCOL = 4, 5, 8
+DH_OWN_PRIV_KEY_CHANGE = (1, 3, 6, 1, 3, 101, 1, 1, 2, 1, 4)
+CREATE_AND_GO, CREATE_AND_WAIT = rfc1902.Integer32(4), rfc1902.Integer32(5)
 AUTH_KEY_CHANGE, OWN_AUTH_KEY_CHANGE = 6, 7
 PRIV_KEY_CHANGE, OWN_PRIV_KEY_CHANGE, STATUS = 9, 10, 13
 SYS_DESCR = (1, 3, 6, 1, 2, 1, 1, 1, 0)
@@ -283,3 +288,225 @@ async def test_key_change_is_undone(agent):
     assert bytes(key_entry.getNode(key).syntax) != before
     column.writeUndo(var_bind, snmpEngine=agent.engine)
     assert bytes(key_entry.getNode(key).syntax) == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status_first", [True, False])
+async def test_user_created_from_a_template(agent, status_first):
+    config.add_vacm_user(agent.engine, 3, "new", "authPriv", (1, 3), (1, 3))
+    var_binds = [
+        (agent.name(STATUS, "new"), CREATE_AND_GO),
+        (agent.name(CLONE_FROM, "new"), rfc1902.ObjectIdentifier(agent.name(STATUS))),
+    ]
+    if not status_first:
+        var_binds.reverse()
+    assert await agent.set(user("boss"), *var_binds) is None
+
+    # the new user has the keys of the template until they are changed
+    template_keys = {"auth": "victim-auth", "priv": "victim-priv"}
+    assert await agent.accepts(user("new", **template_keys))
+    value = agent.key_change("victim-auth", "new-auth-key")
+    name = agent.name(AUTH_KEY_CHANGE, "new")
+    assert await agent.set(user("boss"), (name, value)) is None
+    assert not await agent.accepts(user("new", **template_keys))
+    assert await agent.accepts(user("new", "new-auth-key", "victim-priv"))
+    assert await agent.accepts(user("victim"))
+
+    # setting it again does nothing, and it does not tell the template
+    assert await agent.set(user("boss"), var_binds[status_first]) is None
+    assert await agent.accepts(user("new", "new-auth-key", "victim-priv"))
+    _, (pointer,) = await agent.request(
+        get_cmd, user("boss"), (agent.name(CLONE_FROM, "new"),)
+    )
+    assert tuple(pointer) == (0, 0)
+
+
+@pytest.mark.asyncio
+async def test_user_without_keys_can_not_be_active(agent):
+    status = agent.name(STATUS, "new")
+    boss = user("boss")
+    assert await agent.set(boss, (status, CREATE_AND_GO)) == "inconsistentValue"
+    _, (value,) = await agent.request(get_cmd, boss, (status,))
+    assert value.prettyPrint() == "No Such Instance currently exists at this OID"
+
+    assert await agent.set(boss, (status, CREATE_AND_WAIT)) is None
+    assert await agent.set(boss, (status, ACTIVE)) == "inconsistentValue"
+    _, (value,) = await agent.request(get_cmd, boss, (status,))
+    assert value == 3  # notReady
+    assert not await agent.accepts(user("new"))
+
+
+@pytest.mark.asyncio
+async def test_user_created_from_an_unusable_template(agent):
+    status = agent.name(STATUS)
+    assert await agent.set(user("boss"), (status, NOT_IN_SERVICE)) is None
+    for template in (status, agent.name(STATUS, "nobody"), (0, 0)):
+        error_status = await agent.set(
+            user("boss"),
+            (agent.name(STATUS, "new"), CREATE_AND_GO),
+            (agent.name(CLONE_FROM, "new"), rfc1902.ObjectIdentifier(template)),
+        )
+        assert error_status == "inconsistentName"
+    names = agent.name(STATUS, "new"), agent.name(AUTH_PROTOCOL, "new")
+    _, values = await agent.request(get_cmd, user("boss"), *((n,) for n in names))
+    assert all("No Such Instance" in value.prettyPrint() for value in values)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "protocol, size",
+    [
+        (config.USM_PRIV_CFB128_AES, 16),
+        (config.USM_PRIV_CFB192_AES, 24),
+        (config.USM_PRIV_CFB256_AES, 32),
+        (config.USM_PRIV_CFB256_AES_BLUMENTHAL, 32),
+    ],
+)
+async def test_dh_priv_key_change(agent, protocol, size):
+    # users only get the columns of modules loaded before
+    agent.engine.get_mib_builder().load_modules("SNMP-USM-DH-OBJECTS-MIB")
+    config.add_v3_user(
+        agent.engine,
+        "victim",
+        config.USM_AUTH_HMAC96_SHA,
+        "victim-auth",
+        protocol,
+        "victim-priv",
+    )
+    victim = UsmUserData(
+        "victim",
+        "victim-auth",
+        "victim-priv",
+        authProtocol=config.USM_AUTH_HMAC96_SHA,
+        privProtocol=protocol,
+    )
+    name = DH_OWN_PRIV_KEY_CHANGE + agent.name(STATUS)[len(USER_ENTRY) + 1 :]
+    (key_entry,) = agent.engine.get_mib_builder().import_symbols(
+        "PYSNMP-USM-MIB", "pysnmpUsmKeyEntry"
+    )
+    key = key_entry.name + (2,) + name[len(DH_OWN_PRIV_KEY_CHANGE) :]
+
+    error_status, (public,) = await agent.request(get_cmd, victim, (name,))
+    assert error_status is None
+    params = rfc2786.get_default_parameters()
+    private, own_public = rfc2786.generate_key_pair(params)
+    value = bytes(public) + rfc2786.int_to_bytes(own_public, len(public))
+    before = bytes(key_entry.getNode(key).syntax)
+    shared = rfc2786.compute_shared_secret(params, private, bytes(public))
+    new_key = rfc2786.derive_key(shared, size)
+
+    # it is undone together with the rest of the request
+    (contact,) = agent.engine.get_mib_builder().import_symbols(
+        "__SNMPv2-MIB", "sysContact"
+    )
+    var_binds = [(name, rfc1902.OctetString(value))]
+    broken = (contact.name, rfc1902.OctetString("x"))
+    with mock.patch.object(contact, "writeCommit", side_effect=CommitFailedError()):
+        for times in (1, 2):
+            error_status = await agent.set(victim, *var_binds * times, broken)
+            assert error_status == "commitFailed"
+            assert bytes(key_entry.getNode(key).syntax) == before
+
+    assert await agent.set(victim, *var_binds) is None
+    assert bytes(key_entry.getNode(key).syntax) == new_key
+    assert not await agent.accepts(victim)
+
+
+def test_user_with_a_bad_passphrase_gets_no_row():
+    snmp_engine = engine.SnmpEngine()
+    with pytest.raises(error.ProtocolError):
+        config.add_v3_user(snmp_engine, "user", config.USM_AUTH_HMAC96_SHA, "")
+    (status,) = snmp_engine.get_mib_builder().import_symbols(
+        "SNMP-USER-BASED-SM-MIB", "usmUserStatus"
+    )
+    with pytest.raises(NoSuchInstanceError):
+        status.getNextNode(status.name)
+
+
+def user_rows(snmp_engine):
+    (status,) = snmp_engine.get_mib_builder().import_symbols(
+        "SNMP-USER-BASED-SM-MIB", "usmUserStatus"
+    )
+    return [name for name, node in status._vars.items() if node.syntax == ACTIVE]
+
+
+@pytest.mark.asyncio
+async def test_deleting_a_user_deletes_its_rows_for_other_engines(agent):
+    """Including those somebody has set usmUserCloneFrom of."""
+    manager = SnmpEngine()
+    config.add_v3_user(
+        manager,
+        "victim",
+        config.USM_AUTH_HMAC96_SHA,
+        "victim-auth",
+        config.USM_PRIV_CFB128_AES,
+        "victim-priv",
+    )
+    config.add_v3_user(manager, "other", config.USM_AUTH_HMAC96_SHA, "other-auth")
+    others = len(user_rows(manager)) - 1
+    target = await UdpTransportTarget.create(
+        agent.transport.transport.get_extra_info("sockname"), timeout=1, retries=0
+    )
+    indication, *_ = await get_cmd(
+        manager,
+        user("victim"),
+        target,
+        ContextData(),
+        ObjectType(ObjectIdentity(SYS_DESCR)),
+        lookupMib=False,
+    )
+    assert indication is None
+    assert len(user_rows(manager)) == others + 2
+
+    derived = agent.name(CLONE_FROM)
+    controller = manager.message_dispatcher.mib_instrum_controller
+    over_snmp = {"snmpEngine": manager, "acFun": lambda *args, **kwargs: None}
+    controller.write_variables((derived, (0, 0)), **over_snmp)
+    ((_, value),) = controller.read_variables((derived, None), **over_snmp)
+    assert tuple(value) == (0, 0)
+
+    config.delete_v3_user(manager, "victim")
+    assert len(user_rows(manager)) == others
+    manager.close_dispatcher()
+
+
+@pytest.mark.asyncio
+async def test_key_changed_twice_in_a_failed_request(agent):
+    (contact,) = agent.engine.get_mib_builder().import_symbols(
+        "__SNMPv2-MIB", "sysContact"
+    )
+    name = agent.name(AUTH_KEY_CHANGE)
+    changes = [
+        (name, agent.key_change("victim-auth", new))
+        for new in ("new-key-1", "new-key-2")
+    ]
+    broken = (contact.name, rfc1902.OctetString("x"))
+    with mock.patch.object(contact, "writeCommit", side_effect=CommitFailedError()):
+        assert await agent.set(user("boss"), *changes, broken) == "commitFailed"
+    assert await agent.accepts(user("victim"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("clone_first", [True, False])
+async def test_user_created_from_a_template_without_privacy(agent, clone_first):
+    """The request may also say that the user does not need a protocol."""
+    config.add_vacm_user(agent.engine, 3, "new", "authNoPriv", (1, 3), (1, 3))
+    var_binds = [
+        (agent.name(CLONE_FROM, "new"), rfc1902.ObjectIdentifier(agent.name(STATUS))),
+        (
+            agent.name(PRIV_PROTOCOL, "new"),
+            rfc1902.ObjectIdentifier(config.USM_PRIV_NONE),
+        ),
+    ]
+    if not clone_first:
+        var_binds.reverse()
+    var_binds.append((agent.name(STATUS, "new"), CREATE_AND_GO))
+    assert await agent.set(user("boss"), *var_binds) is None
+    name = agent.name(PRIV_PROTOCOL, "new")
+    _, (protocol,) = await agent.request(get_cmd, user("boss"), (name,))
+    assert tuple(protocol) == config.USM_PRIV_NONE
+    auth_only = UsmUserData(
+        "new", "victim-auth", authProtocol=config.USM_AUTH_HMAC96_SHA
+    )
+    assert await agent.accepts(auth_only)
+    assert not await agent.accepts(user("new", "victim-auth", "victim-priv"))

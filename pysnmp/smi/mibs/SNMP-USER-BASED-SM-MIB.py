@@ -11,8 +11,8 @@
 # Using Python version 3.12.0 (main, Nov 14 2023, 23:52:11) [Clang 15.0.0 (clang-1500.0.40.1)]
 #
 
-# IMPORTANT: customization — the KeyChange columns are implemented here
-# (search for "customization").
+# IMPORTANT: customization — creating users from a template and changing their
+# keys are implemented here (search for "customization").
 
 # Import base ASN.1 objects even if this MIB does not use it
 
@@ -222,7 +222,8 @@ class _KeyChangeInstance(MibScalarInstance):
         MibScalarInstance.writeCommit(self, varBind, **context)
         if self._newKey is not None:
             node = self._getKeyNode()
-            self._oldKey = node.syntax
+            if self._oldKey is None:
+                self._oldKey = node.syntax
             node.syntax = node.syntax.clone(self._newKey)
 
     def writeCleanup(self, varBind, **context):
@@ -256,6 +257,145 @@ class _PrivKeyChangeInstance(_KeyChangeInstance):
 
 class _OwnPrivKeyChangeInstance(_PrivKeyChangeInstance):
     _IS_OWN = True
+
+
+class _UsmUserRow(MibTableRow):
+    """The rows of usmUserTable: a user created over SNMP takes its protocols
+    and keys from the one usmUserCloneFrom points to, and can not be made
+    active without them.
+    """
+
+    _SECURITY_NAME, _CLONE_FROM, _STATUS = 3, 4, 13
+
+    def __init__(self, name):
+        MibTableRow.__init__(self, name)
+        # instance ID -> (values to copy, what they have replaced)
+        self._clones = {}
+        # instance ID -> protocol columns the request sets itself
+        self._ownProtocols = {}
+
+    def isUserReady(self, instId):
+        """Tell whether the user has been set up, by SNMP or otherwise."""
+        try:
+            node = self.getNode(self.name + (self._SECURITY_NAME,) + instId)
+        except _smi_error.NoSuchInstanceError:
+            return False
+        return node.syntax.hasValue()
+
+    def _splitName(self, name):
+        size = len(self.name)
+        return name[size], name[size + 1 :]
+
+    def _getTemplate(self, pointer, instId, **context):
+        """Return the columns to copy from the user *pointer* points to."""
+        (keyEntry,) = mibBuilder.import_symbols("PYSNMP-USM-MIB", "pysnmpUsmKeyEntry")
+        templateId = pointer[len(self.name) + 1 :]
+        try:
+            if pointer[: len(self.name)] != self.name or not templateId:
+                raise _smi_error.NoSuchInstanceError()
+            status = self.getNode(self.name + (self._STATUS,) + templateId).syntax
+            if not status.hasValue() or status != 1:
+                raise _smi_error.NoSuchInstanceError()
+            values = [
+                (row, column, row.getNode(row.name + (column,) + templateId).syntax)
+                for row, column in (
+                    (self, 5),
+                    (self, 8),
+                    (keyEntry, 1),
+                    (keyEntry, 2),
+                    (keyEntry, 3),
+                    (keyEntry, 4),
+                )
+            ]
+        except _smi_error.NoSuchInstanceError:
+            raise _smi_error.InconsistentNameError(idx=context.get("idx"))
+
+        userName = self.getIndicesFromInstId(instId)[1]
+        values.append(
+            (self, self._SECURITY_NAME, usmUserSecurityName.syntax.clone(userName))
+        )
+        return values
+
+    def writeTest(self, varBind, **context):
+        MibTableRow.writeTest(self, varBind, **context)
+
+        name, val = varBind
+        column, instId = self._splitName(name)
+        if column in (5, 8):
+            self._ownProtocols.setdefault(instId, set()).add(column)
+        # The application itself sets the users up on its own
+        if (
+            column == self._CLONE_FROM
+            and val is not None
+            and context.get("acFun")
+            and not self.isUserReady(instId)
+        ):
+            self._clones[instId] = (
+                self._getTemplate(tuple(val), instId, **context),
+                [],
+            )
+
+    def writeCommit(self, varBind, **context):
+        MibTableRow.writeCommit(self, varBind, **context)
+
+        column, instId = self._splitName(varBind[0])
+        if instId in self._clones:
+            if column in (self._CLONE_FROM, 5, 8):
+                values, replaced = self._clones[instId]
+                for row, col, value in values:
+                    if row is self and col in self._ownProtocols.get(instId, ()):
+                        continue
+                    node = row.getNode(row.name + (col,) + instId)
+                    replaced.append((node, node.syntax))
+                    node.syntax = value
+        elif column == self._STATUS and context.get("acFun"):
+            try:
+                status = self.getNode(varBind[0]).syntax
+            except _smi_error.NoSuchInstanceError:
+                return  # deleted
+            if status == 1 and not self.isUserReady(instId):
+                raise _smi_error.InconsistentValueError(
+                    name=varBind[0], idx=context.get("idx")
+                )
+
+    def writeCleanup(self, varBind, **context):
+        instId = self._splitName(varBind[0])[1]
+        self._clones.pop(instId, None)
+        self._ownProtocols.pop(instId, None)
+        MibTableRow.writeCleanup(self, varBind, **context)
+
+    def writeUndo(self, varBind, **context):
+        column, instId = self._splitName(varBind[0])
+        self._ownProtocols.pop(instId, None)
+        if column == self._CLONE_FROM and instId in self._clones:
+            for node, syntax in reversed(self._clones.pop(instId)[1]):
+                node.syntax = syntax
+        MibTableRow.writeUndo(self, varBind, **context)
+
+
+class _CloneFromInstance(MibScalarInstance):
+    """Refers to the user a row for another SNMP engine has been made from, so
+    that they can be deleted together. This is not visible over SNMP, where the
+    value always reads as zeroDotZero, and can not be changed.
+    """
+
+    def getValue(self, name, **context):
+        value = MibScalarInstance.getValue(self, name, **context)
+        return value.clone((0, 0)) if context.get("acFun") else value
+
+    def setValue(self, value, name, **context):
+        newValue = MibScalarInstance.setValue(self, value, name, **context)
+        if value is None or not context.get("acFun"):
+            return newValue
+        return self.syntax if self.syntax.hasValue() else newValue.clone((0, 0))
+
+
+class _UserStatusInstance(MibScalarInstance):
+    def getValue(self, name, **context):
+        value = MibScalarInstance.getValue(self, name, **context)
+        if value == 2 and not usmUserEntry.isUserReady(self.instId):
+            value = value.clone(3)  # notReady
+        return value
 
 
 # MIB Managed Objects in the order of their OIDs
@@ -403,7 +543,7 @@ if mibBuilder.loadTexts:
     usmUserTable.setStatus("current")
 if mibBuilder.loadTexts:
     usmUserTable.setDescription("The table of users configured in the SNMP engine's Local Configuration Datastore (LCD). To create a new user (i.e., to instantiate a new conceptual row in this table), it is recommended to follow this procedure: 1) GET(usmUserSpinLock.0) and save in sValue. 2) SET(usmUserSpinLock.0=sValue, usmUserCloneFrom=templateUser, usmUserStatus=createAndWait) You should use a template user to clone from which has the proper auth/priv protocol defined. If the new user is to use privacy: 3) generate the keyChange value based on the secret privKey of the clone-from user and the secret key to be used for the new user. Let us call this pkcValue. 4) GET(usmUserSpinLock.0) and save in sValue. 5) SET(usmUserSpinLock.0=sValue, usmUserPrivKeyChange=pkcValue usmUserPublic=randomValue1) 6) GET(usmUserPulic) and check it has randomValue1. If not, repeat steps 4-6. If the new user will never use privacy: 7) SET(usmUserPrivProtocol=usmNoPrivProtocol) If the new user is to use authentication: 8) generate the keyChange value based on the secret authKey of the clone-from user and the secret key to be used for the new user. Let us call this akcValue. 9) GET(usmUserSpinLock.0) and save in sValue. 10) SET(usmUserSpinLock.0=sValue, usmUserAuthKeyChange=akcValue usmUserPublic=randomValue2) 11) GET(usmUserPulic) and check it has randomValue2. If not, repeat steps 9-11. If the new user will never use authentication: 12) SET(usmUserAuthProtocol=usmNoAuthProtocol) Finally, activate the new user: 13) SET(usmUserStatus=active) The new user should now be available and ready to be used for SNMPv3 communication. Note however that access to MIB data must be provided via configuration of the SNMP-VIEW-BASED-ACM-MIB. The use of usmUserSpinlock is to avoid conflicts with another SNMP command generator application which may also be acting on the usmUserTable. ")
-_UsmUserEntry_Object = MibTableRow
+_UsmUserEntry_Object = _UsmUserRow  # customization
 usmUserEntry = _UsmUserEntry_Object(
     (1, 3, 6, 1, 6, 3, 15, 1, 2, 2, 1)
 )
@@ -465,6 +605,7 @@ usmUserCloneFrom = _UsmUserCloneFrom_Object(
     _UsmUserCloneFrom_Type()
 )
 usmUserCloneFrom.setMaxAccess("read-create")
+usmUserCloneFrom.setProtoInstance(_CloneFromInstance)  # customization
 if mibBuilder.loadTexts:
     usmUserCloneFrom.setStatus("current")
 if mibBuilder.loadTexts:
@@ -629,6 +770,7 @@ usmUserStatus = _UsmUserStatus_Object(
     _UsmUserStatus_Type()
 )
 usmUserStatus.setMaxAccess("read-create")
+usmUserStatus.setProtoInstance(_UserStatusInstance)  # customization
 if mibBuilder.loadTexts:
     usmUserStatus.setStatus("current")
 if mibBuilder.loadTexts:
