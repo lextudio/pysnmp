@@ -123,6 +123,8 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
         AbstractSecurityModel.__init__(self)
         self.__securityParametersSpec = UsmSecurityParameters()
         self.__timeline = {}
+        # engines whose timeline was learned from authenticated messages
+        self.__authenticatedEngines = set()
         self.__timelineExpQueue = {}
         # Authoritative expireAt per engine ID, so a stale expiry registration
         # can be recognised and cancelled when the timeline is refreshed
@@ -1327,19 +1329,30 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
                     "processIncomingMsg: incoming msg authenticated"
                 )
 
-            # synchronize time with authed peer
-            self.__timeline[msgAuthoritativeEngineId] = (
-                securityParameters.getComponentByPosition(1),
-                securityParameters.getComponentByPosition(2),
-                securityParameters.getComponentByPosition(2),
-                int(time.time()),
-            )
+            # Seed the timeline of this engine. Once it has been learned from an
+            # authenticated message only 3.2.7b.1 may move it forward, or else
+            # a replayed message would be checked against its own timestamps
+            if msgAuthoritativeEngineId not in self.__authenticatedEngines:
+                self.__timeline[msgAuthoritativeEngineId] = (
+                    securityParameters.getComponentByPosition(1),
+                    securityParameters.getComponentByPosition(2),
+                    securityParameters.getComponentByPosition(2),
+                    int(time.time()),
+                )
 
-            self.__schedule_timeline_expiry(msgAuthoritativeEngineId, snmpEngine)
+                if securityLevel > 1 and msgAuthoritativeEngineId != snmpEngineID:
+                    # expiring this entry would let old messages pass again
+                    self.__authenticatedEngines.add(msgAuthoritativeEngineId)
+                    self.__cancel_timeline_expiry(msgAuthoritativeEngineId)
 
-            debug.logger & debug.FLAG_SM and debug.logger(
-                f"processIncomingMsg: store timeline for securityEngineID {msgAuthoritativeEngineId!r}"
-            )
+                else:
+                    self.__schedule_timeline_expiry(
+                        msgAuthoritativeEngineId, snmpEngine
+                    )
+
+                debug.logger & debug.FLAG_SM and debug.logger(
+                    f"processIncomingMsg: store timeline for securityEngineID {msgAuthoritativeEngineId!r}"
+                )
 
         # 3.2.7
         if securityLevel == 3 or securityLevel == 2:
@@ -1419,10 +1432,6 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
                         int(time.time()),
                     )
 
-                    self.__schedule_timeline_expiry(
-                        msgAuthoritativeEngineId, snmpEngine
-                    )
-
                     debug.logger & debug.FLAG_SM and debug.logger(
                         "processIncomingMsg: stored timeline msgAuthoritativeEngineBoots {} msgAuthoritativeEngineTime {} for msgAuthoritativeEngineId {!r}".format(
                             msgAuthoritativeEngineBoots,
@@ -1436,9 +1445,8 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
                     snmpEngineBoots == 2147483647
                     or msgAuthoritativeEngineBoots < snmpEngineBoots
                     or msgAuthoritativeEngineBoots == snmpEngineBoots
-                    and abs(
-                        idleTime + int(snmpEngineTime) - int(msgAuthoritativeEngineTime)
-                    )
+                    # only messages older than our notion are stale
+                    and idleTime + int(snmpEngineTime) - int(msgAuthoritativeEngineTime)
                     > 150
                 ):
                     self._cache.pop(securityStateReference)
@@ -1613,6 +1621,15 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
         )
         expireAt = int(self.__expirationTimer + 300 / timerResolution)
 
+        self.__cancel_timeline_expiry(securityEngineId)
+
+        self.__timelineExpiry[securityEngineId] = expireAt
+        if expireAt not in self.__timelineExpQueue:
+            self.__timelineExpQueue[expireAt] = []
+        self.__timelineExpQueue[expireAt].append(securityEngineId)
+
+    def __cancel_timeline_expiry(self, securityEngineId):
+        """Drop any pending expiry of the timeline for *securityEngineId*."""
         staleExpireAt = self.__timelineExpiry.pop(securityEngineId, None)
         if staleExpireAt is not None:
             staleQueue = self.__timelineExpQueue.get(staleExpireAt)
@@ -1621,11 +1638,6 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
                     staleQueue.remove(securityEngineId)
                 if not staleQueue:
                     del self.__timelineExpQueue[staleExpireAt]
-
-        self.__timelineExpiry[securityEngineId] = expireAt
-        if expireAt not in self.__timelineExpQueue:
-            self.__timelineExpQueue[expireAt] = []
-        self.__timelineExpQueue[expireAt].append(securityEngineId)
 
     def __expire_timeline_info(self):
         if self.__expirationTimer in self.__timelineExpQueue:
