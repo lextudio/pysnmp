@@ -1425,6 +1425,11 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
                         msgAuthoritativeEngineTime,
                         int(time.time()),
                     )
+                    # 3.2.7b.2 applies to the updated notion, or else a fresh
+                    # message from a peer whose clock was paused looks stale
+                    snmpEngineBoots = msgAuthoritativeEngineBoots
+                    snmpEngineTime = msgAuthoritativeEngineTime
+                    idleTime = 0
 
                     debug.logger & debug.FLAG_SM and debug.logger(
                         "processIncomingMsg: stored timeline msgAuthoritativeEngineBoots {} msgAuthoritativeEngineTime {} for msgAuthoritativeEngineId {!r}".format(

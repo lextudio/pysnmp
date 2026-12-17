@@ -86,6 +86,11 @@ async def test_stale_trap_replay_is_rejected(privacy, monkeypatch):
         clock.offset = 3600
         assert not await deliver(old)
 
+        # a new message still gets through when the sender's clock was paused
+        # meanwhile, e.g. along with its virtual machine
+        await asyncio.sleep(1.1)
+        assert await deliver(await capture())
+
         # a message ahead of our notion of the sender's clock is not stale
         clock.offset = -3600
         assert await deliver(await capture())
