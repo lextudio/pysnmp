@@ -12,7 +12,7 @@ from pysnmp.entity.engine import SnmpEngine
 from pysnmp.entity.rfc3413 import config
 from pysnmp.proto import errind
 from pysnmp.proto.api import v2c
-from pysnmp.proto.error import StatusInformation
+from pysnmp.proto.error import MalformedPduError, StatusInformation
 from pysnmp.proto.proxy import rfc2576
 
 getNextHandle = nextid.Integer(0x7FFFFFFF)  # noqa: N816
@@ -178,7 +178,14 @@ class CommandGenerator:
 
         # User-side API assumes SMIv2
         if messageProcessingModel == 0:
-            PDU = rfc2576.v1_to_v2(PDU, origPdu)
+            try:
+                PDU = rfc2576.v1_to_v2(PDU, origPdu)
+            except MalformedPduError as exc:
+                debug.logger & debug.FLAG_APP and debug.logger(
+                    f"processResponsePdu: sendPduHandle {sendPduHandle}, {exc}"
+                )
+                cbFun(snmpEngine, origSendRequestHandle, "badResponse", None, cbCtx)
+                return
 
         # 3.1.2
         if v2c.apiPDU.get_request_id(PDU) != v2c.apiPDU.get_request_id(origPdu):

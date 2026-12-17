@@ -18,6 +18,12 @@ class ProtocolError(PySnmpError, PyAsn1Error):
 # SNMP v3 exceptions
 
 
+class MalformedPduError(ProtocolError):
+    """Raised when a PDU that can be decoded makes no sense."""
+
+    pass
+
+
 class SnmpV3Error(ProtocolError):
     """Base class for all SNMPv3 exceptions."""
 

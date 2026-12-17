@@ -587,10 +587,21 @@ class MsgAndPduDispatcher:
                         stateReference,
                     )
 
-                except Exception:
+                except Exception as exc:
                     if stateReference is not None:
                         mpHandler.release_request_state(snmpEngine, stateReference)
-                    raise
+
+                    if not isinstance(exc, error.MalformedPduError):
+                        raise
+
+                    debug.logger & debug.FLAG_DSP and debug.logger(
+                        f"receiveMessage: {exc}"
+                    )
+                    (snmpInASNParseErrs,) = snmpEngine.get_mib_builder().import_symbols(  # type: ignore
+                        "__SNMPv2-MIB", "snmpInASNParseErrs"
+                    )
+                    snmpInASNParseErrs.syntax += 1
+                    return restOfWholeMsg
 
                 finally:
                     snmpEngine.observer.clear_execution_context(

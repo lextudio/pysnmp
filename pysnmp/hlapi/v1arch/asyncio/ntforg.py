@@ -149,8 +149,7 @@ async def send_notification(
 
         if len(varBinds) < 2:
             raise error.PySnmpError(
-                "SNMP notification PDU requires "
-                "SNMPv2-MIB::snmpTrapOID.0 to be present"
+                "SNMP notification PDU requires SNMPv2-MIB::snmpTrapOID.0 to be present"
             )
 
         # Search for and reposition snmpTrapOID if it's elsewhere
@@ -166,8 +165,7 @@ async def send_notification(
         # Fail on missing snmpTrapOID
         if varBinds[1][0] != snmpTrapOID:
             raise error.PySnmpError(
-                "SNMP notification PDU requires "
-                "SNMPv2-MIB::snmpTrapOID.0 to be present"
+                "SNMP notification PDU requires SNMPv2-MIB::snmpTrapOID.0 to be present"
             )
 
         return varBinds
@@ -178,21 +176,26 @@ async def send_notification(
             return
 
         errorStatus = v2c.apiTrapPDU.get_error_status(rspPdu)
-        errorIndex = v2c.apiTrapPDU.get_error_index(rspPdu)
+        errorIndex = v2c.apiTrapPDU.get_error_index(rspPdu, muteErrors=True)
 
         varBinds = v2c.apiTrapPDU.get_varbinds(rspPdu)
 
         try:
             varBindsUnmade = VB_PROCESSOR.unmake_varbinds(
-                snmpDispatcher.cache, varBinds, lookupMib  # type: ignore
+                snmpDispatcher.cache,
+                varBinds,
+                lookupMib,  # type: ignore
             )
         except Exception as e:
             future.set_exception(e)
 
         else:
-            future.set_result(
-                (errorIndication, errorStatus, errorIndex, varBindsUnmade)
-            )
+            future.set_result((
+                errorIndication,
+                errorStatus,
+                errorIndex,
+                varBindsUnmade,
+            ))
 
     lookupMib = options.get("lookupMib")
 

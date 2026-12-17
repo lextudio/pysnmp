@@ -182,7 +182,14 @@ class NotificationOriginator:
         # 3.3.6c
         # User-side API assumes SMIv2
         if messageProcessingModel == 0:
-            PDU = rfc2576.v1_to_v2(PDU, origPdu)
+            try:
+                PDU = rfc2576.v1_to_v2(PDU, origPdu)
+            except error.MalformedPduError as exc:
+                debug.logger & debug.FLAG_APP and debug.logger(
+                    f"processResponsePdu: sendPduHandle {sendPduHandle}, {exc}"
+                )
+                cbFun(snmpEngine, sendRequestHandle, "badResponse", None, cbCtx)
+                return
 
         cbFun(snmpEngine, sendRequestHandle, None, PDU, cbCtx)
 
@@ -410,8 +417,7 @@ class NotificationOriginator:
 
         if len(inputVarBinds) < 2:
             raise error.PySnmpError(
-                "SNMP notification PDU requires "
-                "SNMPv2-MIB::snmpTrapOID.0 to be present"
+                "SNMP notification PDU requires SNMPv2-MIB::snmpTrapOID.0 to be present"
             )
 
         # Search for and reposition snmpTrapOID if it's elsewhere
@@ -426,8 +432,7 @@ class NotificationOriginator:
 
         if inputVarBinds[1][0] != snmpTrapOID:
             raise error.PySnmpError(
-                "SNMP notification PDU requires "
-                "SNMPv2-MIB::snmpTrapOID.0 to be present"
+                "SNMP notification PDU requires SNMPv2-MIB::snmpTrapOID.0 to be present"
             )
 
         sendRequestHandle = -1

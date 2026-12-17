@@ -129,7 +129,7 @@ async def get_cmd(
             return
 
         errorStatus = pMod.apiPDU.get_error_status(rspPdu)
-        errorIndex = pMod.apiPDU.get_error_index(rspPdu)
+        errorIndex = pMod.apiPDU.get_error_index(rspPdu, muteErrors=True)
 
         varBinds = pMod.apiPDU.get_varbinds(rspPdu)
 
@@ -267,7 +267,7 @@ async def set_cmd(
             return
 
         errorStatus = pMod.apiPDU.get_error_status(rspPdu)
-        errorIndex = pMod.apiPDU.get_error_index(rspPdu)
+        errorIndex = pMod.apiPDU.get_error_index(rspPdu, muteErrors=True)
 
         varBinds = pMod.apiPDU.get_varbinds(rspPdu)
 
@@ -421,7 +421,7 @@ async def next_cmd(
             errorIndication = None  # type: ignore # TODO: fix this
 
         errorStatus = pMod.apiPDU.get_error_status(rspPdu)
-        errorIndex = pMod.apiPDU.get_error_index(rspPdu)
+        errorIndex = pMod.apiPDU.get_error_index(rspPdu, muteErrors=True)
 
         varBinds = pMod.apiPDU.get_varbinds(rspPdu)
 
@@ -589,7 +589,7 @@ async def bulk_cmd(
             errorIndication = None  # type: ignore # TODO: fix here
 
         errorStatus = pMod.apiPDU.get_error_status(rspPdu)
-        errorIndex = pMod.apiPDU.get_error_index(rspPdu)
+        errorIndex = pMod.apiPDU.get_error_index(rspPdu, muteErrors=True)
 
         varBinds = pMod.apiBulkPDU.get_varbinds(rspPdu)
 

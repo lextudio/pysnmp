@@ -65,6 +65,12 @@ class Agent:
             (tuple(name), value) for name, value in v2c.apiPDU.get_varbinds(pdu)
         ]
 
+    def parse_errors(self):
+        (counter,) = self.engine.get_mib_builder().import_symbols(
+            "__SNMPv2-MIB", "snmpInASNParseErrs"
+        )
+        return int(counter.syntax)
+
     def assert_no_state(self):
         for responder in self.responders:
             assert not responder._CommandResponderBase__pendingReqs
@@ -163,8 +169,9 @@ def test_failed_request_leaves_no_state():
     agent.assert_no_state()
 
 
-def test_malformed_trap_leaves_no_state():
+def test_malformed_trap_is_dropped():
     agent = Agent(("included", SYSTEM))
+    before = agent.parse_errors()
     received = []
     ntfrcv.NotificationReceiver(agent.engine, lambda *args: received.append(args))
     trap = v1.TrapPDU()
@@ -173,9 +180,9 @@ def test_malformed_trap_leaves_no_state():
     generic_trap = message.index(b"\x02\x01\x00\x02\x01\x00\x43")
     message[generic_trap + 2] = 99
 
-    with pytest.raises(Exception):
-        agent.receive(bytes(message))
+    agent.receive(bytes(message))
     assert not received
+    assert agent.parse_errors() == before + 1
     agent.assert_no_state()
 
 
@@ -191,11 +198,8 @@ def test_malformed_trap_leaves_no_state():
 )
 def test_malformed_message_is_counted(message):
     agent = Agent(("included", SYSTEM))
-    (counter,) = agent.engine.get_mib_builder().import_symbols(
-        "__SNMPv2-MIB", "snmpInASNParseErrs"
-    )
-    before = int(counter.syntax)
+    before = agent.parse_errors()
     agent.receive(bytes.fromhex(message))
-    assert int(counter.syntax) == before + 1
+    assert agent.parse_errors() == before + 1
     assert not agent.sent
     agent.assert_no_state()
