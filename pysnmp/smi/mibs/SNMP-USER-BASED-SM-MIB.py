@@ -267,11 +267,17 @@ class _UsmUserRow(MibTableRow):
 
     _SECURITY_NAME, _CLONE_FROM, _STATUS = 3, 4, 13
 
+    # What the protocol columns can always be set to
+    _NO_PROTOCOL = {
+        5: (1, 3, 6, 1, 6, 3, 10, 1, 1, 1),  # usmNoAuthProtocol
+        8: (1, 3, 6, 1, 6, 3, 10, 1, 2, 1),  # usmNoPrivProtocol
+    }
+
     def __init__(self, name):
         MibTableRow.__init__(self, name)
         # instance ID -> (values to copy, what they have replaced)
         self._clones = {}
-        # instance ID -> protocol columns the request sets itself
+        # instance ID -> {column: protocol} the request sets itself
         self._ownProtocols = {}
 
     def isUserReady(self, instId):
@@ -301,10 +307,10 @@ class _UsmUserRow(MibTableRow):
                 for row, column in (
                     (self, 5),
                     (self, 8),
+                    # Not the master keys in the columns 3 and 4, which give the
+                    # keys for other engines: they belong to the template
                     (keyEntry, 1),
                     (keyEntry, 2),
-                    (keyEntry, 3),
-                    (keyEntry, 4),
                 )
             ]
         except _smi_error.NoSuchInstanceError:
@@ -316,13 +322,22 @@ class _UsmUserRow(MibTableRow):
         )
         return values
 
+    def _checkProtocol(self, column, protocol, current, **context):
+        """A user only has keys for the protocol it has been set up with."""
+        if tuple(protocol) not in (self._NO_PROTOCOL[column], tuple(current)):
+            raise _smi_error.InconsistentValueError(idx=context.get("idx"))
+
     def writeTest(self, varBind, **context):
         MibTableRow.writeTest(self, varBind, **context)
 
         name, val = varBind
         column, instId = self._splitName(name)
-        if column in (5, 8):
-            self._ownProtocols.setdefault(instId, set()).add(column)
+        if column in self._NO_PROTOCOL and val is not None and context.get("acFun"):
+            if self.isUserReady(instId):
+                current = self.getNode(name).syntax
+                self._checkProtocol(column, val, current, **context)
+            else:
+                self._ownProtocols.setdefault(instId, {})[column] = val
         # The application itself sets the users up on its own
         if (
             column == self._CLONE_FROM
@@ -343,7 +358,9 @@ class _UsmUserRow(MibTableRow):
             if column in (self._CLONE_FROM, 5, 8):
                 values, replaced = self._clones[instId]
                 for row, col, value in values:
-                    if row is self and col in self._ownProtocols.get(instId, ()):
+                    ownProtocols = self._ownProtocols.get(instId, {})
+                    if row is self and col in ownProtocols:
+                        self._checkProtocol(col, ownProtocols[col], value, **context)
                         continue
                     node = row.getNode(row.name + (col,) + instId)
                     replaced.append((node, node.syntax))

@@ -310,6 +310,37 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
             pysnmpUsmKeyEntry.name + (4,) + tblIdx1
         )
 
+        # Localize the keys first: there must be no row without them
+
+        if usmUserAuthProtocol.syntax not in self.AUTH_SERVICES:
+            raise error.StatusInformation(
+                errorIndication=errind.unsupportedAuthProtocol
+            )
+        if usmUserPrivProtocol.syntax not in self.PRIV_SERVICES:
+            raise error.StatusInformation(
+                errorIndication=errind.unsupportedPrivProtocol
+            )
+        for protocol, noProtocol, masterKey in (
+            (usmUserAuthProtocol, noauth.NoAuth, pysnmpUsmKeyAuth),
+            (usmUserPrivProtocol, nopriv.NoPriv, pysnmpUsmKeyPriv),
+        ):
+            # A user may only have localized keys. The default value of the
+            # columns is all zeros, which would give a key anybody can compute.
+            if protocol.syntax != noProtocol.SERVICE_ID and not any(
+                masterKey.syntax.asNumbers()
+            ):
+                debug.logger & debug.FLAG_SM and debug.logger(
+                    f"__cloneUserInfo: no master key of user {userName!r}"
+                )
+                raise NoSuchInstanceError(name=masterKey.name)
+
+        localAuthKey = self.AUTH_SERVICES[usmUserAuthProtocol.syntax].localize_key(
+            pysnmpUsmKeyAuth.syntax, securityEngineID
+        )
+        localPrivKey = self.PRIV_SERVICES[usmUserPrivProtocol.syntax].localize_key(
+            usmUserAuthProtocol.syntax, pysnmpUsmKeyPriv.syntax, securityEngineID
+        )
+
         # Create new row from proto values
 
         tblIdx2 = usmUserEntry.getInstIdFromIndices(securityEngineID, userName)
@@ -340,20 +371,10 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
             usmUserEntry.name + (8,) + tblIdx2
         ).syntax = usmUserPrivProtocol.syntax
 
-        # Localize and set keys
-        (pysnmpUsmKeyEntry,) = snmpEngine.get_mib_builder().import_symbols(  # type: ignore
-            "PYSNMP-USM-MIB", "pysnmpUsmKeyEntry"
-        )
+        # Set keys
         pysnmpUsmKeyAuthLocalized = pysnmpUsmKeyEntry.getNode(
             pysnmpUsmKeyEntry.name + (1,) + tblIdx2
         )
-        if usmUserAuthProtocol.syntax in self.AUTH_SERVICES:
-            localizeKey = self.AUTH_SERVICES[usmUserAuthProtocol.syntax].localize_key
-            localAuthKey = localizeKey(pysnmpUsmKeyAuth.syntax, securityEngineID)
-        else:
-            raise error.StatusInformation(
-                errorIndication=errind.unsupportedAuthProtocol
-            )
         if localAuthKey is not None:
             pysnmpUsmKeyAuthLocalized.syntax = pysnmpUsmKeyAuthLocalized.syntax.clone(
                 localAuthKey
@@ -361,15 +382,6 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
         pysnmpUsmKeyPrivLocalized = pysnmpUsmKeyEntry.getNode(
             pysnmpUsmKeyEntry.name + (2,) + tblIdx2
         )
-        if usmUserPrivProtocol.syntax in self.PRIV_SERVICES:
-            localizeKey = self.PRIV_SERVICES[usmUserPrivProtocol.syntax].localize_key
-            localPrivKey = localizeKey(
-                usmUserAuthProtocol.syntax, pysnmpUsmKeyPriv.syntax, securityEngineID
-            )
-        else:
-            raise error.StatusInformation(
-                errorIndication=errind.unsupportedPrivProtocol
-            )
         if localPrivKey is not None:
             pysnmpUsmKeyPrivLocalized.syntax = pysnmpUsmKeyPrivLocalized.syntax.clone(
                 localPrivKey

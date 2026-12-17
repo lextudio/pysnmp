@@ -510,3 +510,138 @@ async def test_user_created_from_a_template_without_privacy(agent, clone_first):
     )
     assert await agent.accepts(auth_only)
     assert not await agent.accepts(user("new", "victim-auth", "victim-priv"))
+
+
+def test_deleting_a_user_spares_unrelated_users():
+    """Not all the users need to have a value of usmUserCloneFrom."""
+    snmp_engine = engine.SnmpEngine()
+    remote = rfc1902.OctetString(b"\xff" * 32)
+    for engine_id in (None, remote):
+        config.add_v3_user(snmp_engine, "victim", securityEngineId=engine_id)
+    (entry, clone_from) = snmp_engine.get_mib_builder().import_symbols(
+        "SNMP-USER-BASED-SM-MIB", "usmUserEntry", "usmUserCloneFrom"
+    )
+    local = entry.getInstIdFromIndices(snmp_engine.snmpEngineID, "victim")
+    derived = entry.getInstIdFromIndices(remote, "victim")
+    node = clone_from.getNode(clone_from.name + derived)
+    node.syntax = node.syntax.clone(local)
+
+    bare = []
+    for name in ("aa", "zz"):
+        index = entry.getInstIdFromIndices(snmp_engine.snmpEngineID, name)
+        bare.append(entry.name + (STATUS,) + index)
+        snmp_engine.message_dispatcher.mib_instrum_controller.write_variables(
+            (bare[-1], CREATE_AND_WAIT),
+            snmpEngine=snmp_engine,
+            acFun=lambda *args, **kwargs: None,
+        )
+
+    config.delete_v3_user(snmp_engine, "victim")
+    (status,) = snmp_engine.get_mib_builder().import_symbols(
+        "SNMP-USER-BASED-SM-MIB", "usmUserStatus"
+    )
+    left = [name[len(status.name) :] for name in status._vars]
+    assert local not in left and derived not in left
+    assert all(name in status._vars for name in bare)
+
+
+async def ask_remote(snmp_engine, agent, name, auth_key):
+    """Send a request as a user that is known to the local engine only."""
+    target = await UdpTransportTarget.create(
+        agent.transport.transport.get_extra_info("sockname"), timeout=1, retries=0
+    )
+    indication, *_ = await get_cmd(
+        snmp_engine,
+        UsmUserData(name, **auth_key),
+        target,
+        ContextData(),
+        ObjectType(ObjectIdentity(SYS_DESCR)),
+        lookupMib=False,
+    )
+    return indication
+
+
+@pytest.mark.asyncio
+async def test_user_with_localized_keys_is_unknown_to_other_engines(agent):
+    """There is nothing to compute a key for another engine from."""
+    manager = SnmpEngine()
+    key = {
+        "authKey": rfc1902.OctetString(bytes(range(20))),
+        "authProtocol": config.USM_AUTH_HMAC96_SHA,
+        "authKeyType": config.USM_KEY_TYPE_LOCALIZED,
+    }
+    indication = await ask_remote(manager, agent, "victim", key)
+    assert indication == errind.unknownSecurityName
+    # nor is a row left for the next request
+    with pytest.raises(error.StatusInformation) as exc:
+        await ask_remote(manager, agent, "victim", key)
+    assert exc.value["errorIndication"] == errind.unknownSecurityName
+    manager.close_dispatcher()
+
+
+def test_adding_a_user_again_drops_the_keys_for_other_engines():
+    snmp_engine = engine.SnmpEngine()
+    protocol, remote = config.USM_AUTH_HMAC96_SHA, rfc1902.OctetString(b"\xff" * 12)
+    (key_entry,) = snmp_engine.get_mib_builder().import_symbols(
+        "PYSNMP-USM-MIB", "pysnmpUsmKeyEntry"
+    )
+    usm = snmp_engine.security_models[3]
+    for passphrase in ("first-key", "second-key"):
+        config.add_v3_user(snmp_engine, "user", protocol, passphrase)
+        assert len(user_rows(snmp_engine)) == 1
+        usm._SnmpUSMSecurityModel__clone_user_info(snmp_engine, remote, "user")
+        index = key_entry.getInstIdFromIndices(remote, "user")
+        key = key_entry.getNode(key_entry.name + (1,) + index).syntax
+        assert key == localkey.password_to_key(passphrase, remote, sha1)
+
+
+@pytest.mark.asyncio
+async def test_user_created_from_a_template_is_unknown_to_other_engines(agent):
+    """It must not use the keys the template has there."""
+    assert (
+        await agent.set(
+            user("boss"),
+            (agent.name(STATUS, "new"), CREATE_AND_GO),
+            (
+                agent.name(CLONE_FROM, "new"),
+                rfc1902.ObjectIdentifier(agent.name(STATUS)),
+            ),
+        )
+        is None
+    )
+    usm = agent.engine.security_models[3]
+    clone = usm._SnmpUSMSecurityModel__clone_user_info
+    before = user_rows(agent.engine)
+    with pytest.raises(NoSuchInstanceError):
+        clone(agent.engine, rfc1902.OctetString(b"\xff" * 12), "new")
+    assert user_rows(agent.engine) == before
+
+
+@pytest.mark.asyncio
+async def test_protocol_without_a_key_is_refused(agent):
+    config.add_v3_user(agent.engine, "plain")
+    boss = user("boss")
+    sha = rfc1902.ObjectIdentifier(config.USM_AUTH_HMAC96_SHA)
+    sha256 = rfc1902.ObjectIdentifier(config.USM_AUTH_HMAC192_SHA256)
+    name = agent.name(AUTH_PROTOCOL, "plain")
+    assert await agent.set(boss, (name, sha)) == "inconsistentValue"
+    _, (protocol,) = await agent.request(get_cmd, boss, (name,))
+    assert tuple(protocol) == config.USM_AUTH_NONE
+
+    name = agent.name(AUTH_PROTOCOL)
+    assert await agent.set(boss, (name, sha)) is None  # no change
+    assert await agent.set(boss, (name, sha256)) == "inconsistentValue"
+    assert await agent.accepts(user("victim"))
+
+    for position in (0, 1, 2):
+        var_binds = [
+            (agent.name(STATUS, "new"), CREATE_AND_GO),
+            (
+                agent.name(CLONE_FROM, "new"),
+                rfc1902.ObjectIdentifier(agent.name(STATUS)),
+            ),
+        ]
+        var_binds.insert(position, (agent.name(AUTH_PROTOCOL, "new"), sha256))
+        assert await agent.set(boss, *var_binds) == "inconsistentValue"
+        _, (value,) = await agent.request(get_cmd, boss, (agent.name(STATUS, "new"),))
+        assert "No Such Instance" in value.prettyPrint()
