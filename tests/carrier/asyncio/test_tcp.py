@@ -150,6 +150,7 @@ def test_stream_without_a_valid_message_is_closed(data):
     try:
         good = _make_ber_message(b"\x02\x01\x00")
         proto.data_received(good + data)
+        loop.run_until_complete(asyncio.sleep(0.01))
         proto._transport.close.assert_called_once_with()
         # whatever still arrives is not kept
         proto.data_received(b"A" * 100000)
@@ -172,6 +173,180 @@ def test_longest_message_is_delivered():
         proto._transport.close.assert_not_called()
     finally:
         loop.close()
+
+
+def test_many_messages_do_not_keep_others_waiting():
+    loop, transport, proto, received = _make_transport_and_proto()
+    try:
+        message = _make_ber_message(b"\x02\x01\x00")
+        proto.data_received(message * 500)
+        loop.run_until_complete(asyncio.sleep(0))
+        assert 0 < len(received) < 10
+        # nothing more is read until these have been dealt with
+        proto._transport.pause_reading.assert_called_once_with()
+        proto._transport.resume_reading.assert_not_called()
+
+        while len(received) < 500:
+            loop.run_until_complete(asyncio.sleep(0))
+        loop.run_until_complete(asyncio.sleep(0.01))
+        assert received == [message] * 500
+        proto._transport.resume_reading.assert_called_once_with()
+    finally:
+        loop.close()
+
+
+def test_least_recently_used_connection_is_closed():
+    async def run():
+        received = []
+        transport = TcpAsyncioTransport(loop=asyncio.get_running_loop())
+        transport.MAX_CONNECTIONS = 3
+        transport._callback_function = lambda t, addr, msg: received.append(addr)
+        transport.open_server_mode(("127.0.0.1", 0))
+        server = await transport._lport
+        address = server.sockets[0].getsockname()
+        message = _make_ber_message(b"\x02\x01\x00")
+
+        peers = [await asyncio.open_connection(*address) for _ in range(3)]
+        await asyncio.sleep(0.05)
+        peers[0][1].write(message)
+        await asyncio.sleep(0.05)
+        peers.append(await asyncio.open_connection(*address))
+
+        assert await asyncio.wait_for(peers[1][0].read(), 2) == b""
+        assert len(transport._accepted) == 3
+        peers[0][1].write(message)
+        peers[3][1].write(message)
+        await asyncio.sleep(0.05)
+        assert len(received) == 3
+
+        for _, writer in peers:
+            writer.close()
+        server.close()
+
+    asyncio.run(run())
+
+
+def test_peer_that_does_not_read_is_not_served_and_can_be_closed():
+    async def run():
+        transport = TcpAsyncioTransport(loop=asyncio.get_running_loop())
+        transport.MAX_CONNECTIONS = 1
+        answered = []
+
+        def answer(owner, address, message):
+            answered.append(message)
+            owner.send_message(bytes(50000), address)
+
+        transport._callback_function = answer
+        transport.open_server_mode(("127.0.0.1", 0))
+        server = await transport._lport
+        address = server.sockets[0].getsockname()
+        message = _make_ber_message(b"\x02\x01\x00")
+
+        with socket.create_connection(address) as peer:
+            peer.sendall(message * 1000)
+            await asyncio.sleep(0.3)
+            (connection,) = transport._accepted
+            assert 0 < len(answered) < 200
+            served = len(answered)
+            await asyncio.sleep(0.1)
+            assert len(answered) == served
+            assert connection._transport.get_write_buffer_size() < 200000
+
+            # it goes on once the peer reads
+            peer.setblocking(False)
+            received = 0
+            while received < 50000 * 300:
+                received += len(await transport.loop.sock_recv(peer, 1000000))
+            assert len(answered) > served
+            await asyncio.sleep(0.1)
+
+            # something unread does not keep the connection open
+            assert connection._transport.get_write_buffer_size() > 0
+            _, writer = await asyncio.open_connection(*address)
+            await asyncio.sleep(0.1)
+            assert connection not in transport._accepted
+            assert connection not in transport._connections.values()
+            assert connection._transport is None  # the connection is lost
+            writer.close()
+        server.close()
+
+    asyncio.run(run())
+
+
+def test_peer_that_has_gone_is_not_called_back():
+    async def run():
+        transport = TcpAsyncioTransport(loop=asyncio.get_running_loop())
+        answered = []
+
+        def answer(owner, address, message):
+            answered.append(message)
+            owner.send_message(b"answer", address)
+
+        transport._callback_function = answer
+        transport.open_server_mode(("127.0.0.1", 0))
+        server = await transport._lport
+        message = _make_ber_message(b"\x02\x01\x00")
+        with mock.patch.object(transport.loop, "create_connection") as connect:
+            with socket.create_connection(server.sockets[0].getsockname()) as peer:
+                peer.sendall(message * 500)
+            await asyncio.sleep(0.3)
+            connect.assert_not_called()
+        assert answered == [message] * 500
+        assert not transport._connections and not transport._accepted
+        server.close()
+
+    asyncio.run(run())
+
+
+def test_both_sides_sending_a_lot_do_not_block_each_other():
+    async def run():
+        loop = asyncio.get_running_loop()
+        size, count = 60000, 400
+        server, client = (TcpAsyncioTransport(loop=loop) for _ in range(2))
+        message = _make_ber_message(bytes(size))
+        received = []
+        server._callback_function = lambda owner, address, message: (
+            owner.send_message(message, address)
+        )
+        client._callback_function = lambda owner, address, message: received.append(
+            len(message)
+        )
+        server.open_server_mode(("127.0.0.1", 0))
+        listener = await server._lport
+        address = listener.sockets[0].getsockname()
+        for _ in range(count):
+            client.send_message(message, address)
+
+        async def wait():
+            while len(received) < count:
+                await asyncio.sleep(0.01)
+
+        await asyncio.wait_for(wait(), 20)
+        for connection in (*client._connections.values(), *server._accepted):
+            connection.close()
+        listener.close()
+
+    asyncio.run(run())
+
+
+def test_peer_is_reached_by_host_name():
+    async def run():
+        received = asyncio.get_running_loop().create_future()
+
+        async def serve(reader, writer):
+            received.set_result(await reader.read(100))
+            writer.close()
+
+        server = await asyncio.start_server(serve, "127.0.0.1", 0)
+        transport = TcpAsyncioTransport(loop=asyncio.get_running_loop())
+        port = server.sockets[0].getsockname()[1]
+        transport.send_message(b"hello", ("localhost", port))
+        assert await asyncio.wait_for(received, 2) == b"hello"
+        await asyncio.sleep(0.05)
+        assert not transport._connections
+        server.close()
+
+    asyncio.run(run())
 
 
 def test_messages_for_a_peer_that_is_down_are_dropped():
