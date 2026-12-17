@@ -82,10 +82,8 @@ async def test_stale_trap_replay_is_rejected(privacy, monkeypatch):
         old = await capture()
         assert await deliver(old)
 
-        # idle well past the time window and the former cache expiry
+        # idle well past the time window
         clock.offset = 3600
-        for _ in range(400):
-            receiver.security_models[3].receive_timer_tick(receiver, 0)
         assert not await deliver(old)
 
         # a message ahead of our notion of the sender's clock is not stale

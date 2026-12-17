@@ -76,6 +76,9 @@ class AbstractSecurityModel:
         """Release state information."""
         self._cache.pop(stateReference)
 
+    def learn_discovered_timeline(self, securityEngineId, securityParameters):
+        """Learn a peer clock from a Report answering our own request."""
+
     def receive_timer_tick(self, snmpEngine: "SnmpEngine", timeNow):
         """Process a timer tick."""
         pass

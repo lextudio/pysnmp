@@ -788,36 +788,6 @@ class SnmpV3MessageProcessingModel(AbstractMessageProcessingModel):
                 # Break cycle between locals and traceback object
                 # (seems to be irrelevant on Py3 but just in case)
                 del origTraceback
-        else:
-            # Sniff for engineIdCache
-            k = (transportDomain, transportAddress)
-            if k not in self.__engineIdCache:
-                contextEngineId = scopedPDU[0]
-                contextName = scopedPDU[1]
-                pdus = scopedPDU[2]
-                pdu = pdus.getComponent()
-                # Here we assume that authentic/default EngineIDs
-                # come only in the course of engine-to-engine communication.
-                if pdu.tagSet in rfc3411.INTERNAL_CLASS_PDUS:
-                    self.__engineIdCache[k] = {
-                        "securityEngineId": securityEngineId,
-                        "contextEngineId": contextEngineId,
-                        "contextName": contextName,
-                    }
-
-                    expireAt = int(
-                        self.__expirationTimer
-                        + 300 / snmpEngine.transport_dispatcher.get_timer_resolution()
-                    )
-                    if expireAt not in self.__engineIdCacheExpQueue:
-                        self.__engineIdCacheExpQueue[expireAt] = []
-                    self.__engineIdCacheExpQueue[expireAt].append(k)
-
-                    debug.logger & debug.FLAG_MP and debug.logger(
-                        "prepareDataElements: cache securityEngineId {!r} for {!r} {!r}".format(
-                            securityEngineId, transportDomain, transportAddress
-                        )
-                    )
 
         (snmpEngineID,) = snmpEngine.get_mib_builder().import_symbols(
             "__SNMP-FRAMEWORK-MIB", "snmpEngineID"
@@ -850,6 +820,35 @@ class SnmpV3MessageProcessingModel(AbstractMessageProcessingModel):
                 raise error.StatusInformation(errorIndication=errind.dataMismatch)
             # 7.2.10b
             sendPduHandle = cachedReqParams["sendPduHandle"]
+
+            if pduType in rfc3411.INTERNAL_CLASS_PDUS and securityLevel == 1:
+                smHandler.learn_discovered_timeline(
+                    securityEngineId, securityParameters
+                )
+
+            # Learn the peer engine ID only from a Report answering our own
+            # request, so that unsolicited ones cannot plant a bogus value
+            k = (transportDomain, transportAddress)
+            if pduType in rfc3411.INTERNAL_CLASS_PDUS and k not in self.__engineIdCache:
+                self.__engineIdCache[k] = {
+                    "securityEngineId": securityEngineId,
+                    "contextEngineId": contextEngineId,
+                    "contextName": contextName,
+                }
+
+                expireAt = int(
+                    self.__expirationTimer
+                    + 300 / snmpEngine.transport_dispatcher.get_timer_resolution()
+                )
+                if expireAt not in self.__engineIdCacheExpQueue:
+                    self.__engineIdCacheExpQueue[expireAt] = []
+                self.__engineIdCacheExpQueue[expireAt].append(k)
+
+                debug.logger & debug.FLAG_MP and debug.logger(
+                    "prepareDataElements: cache securityEngineId {!r} for {!r} {!r}".format(
+                        securityEngineId, transportDomain, transportAddress
+                    )
+                )
         else:
             sendPduHandle = None
 

@@ -4,6 +4,7 @@
 # Copyright (c) 2005-2020, Ilya Etingof <etingof@gmail.com>
 # License: https://www.pysnmp.com/pysnmp/license.html
 #
+import hmac
 from hashlib import sha1
 
 from pyasn1.type import univ
@@ -116,7 +117,7 @@ class HmacSha(base.AbstractAuthenticationService):
         mac = d2[:12]
 
         # 7.3.2.6
-        if mac != authParameters:
+        if not hmac.compare_digest(mac, authParameters.asOctets()):
             raise error.StatusInformation(errorIndication=errind.authenticationFailure)
 
         return authenticatedWholeMsg

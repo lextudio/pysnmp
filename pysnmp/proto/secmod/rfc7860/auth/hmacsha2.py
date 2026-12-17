@@ -121,7 +121,7 @@ class HmacSha2(base.AbstractAuthenticationService):
         mac = mac.digest()[: self.__digestLength]
 
         # 7.3.2.6
-        if mac != authParameters:
+        if not hmac.compare_digest(mac, authParameters.asOctets()):
             raise error.StatusInformation(errorIndication=errind.authenticationFailure)
 
         return authenticatedWholeMsg

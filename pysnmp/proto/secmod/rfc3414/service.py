@@ -123,13 +123,8 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
         AbstractSecurityModel.__init__(self)
         self.__securityParametersSpec = UsmSecurityParameters()
         self.__timeline = {}
-        # engines whose timeline was learned from authenticated messages
-        self.__authenticatedEngines = set()
-        self.__timelineExpQueue = {}
-        # Authoritative expireAt per engine ID, so a stale expiry registration
-        # can be recognised and cancelled when the timeline is refreshed
-        self.__timelineExpiry = {}
-        self.__expirationTimer = 0
+        # engines whose timeline is only known from an unauthenticated Report
+        self.__unverifiedEngines = set()
         self.__paramsBranchId = -1
 
     def _close(self):
@@ -1329,26 +1324,25 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
                     "processIncomingMsg: incoming msg authenticated"
                 )
 
-            # Seed the timeline of this engine. Once it has been learned from an
-            # authenticated message only 3.2.7b.1 may move it forward, or else
-            # a replayed message would be checked against its own timestamps
-            if msgAuthoritativeEngineId not in self.__authenticatedEngines:
+            # Learn the timeline of an engine from its first authenticated
+            # message. After that just 3.2.7b.1 may move it forward, or else a
+            # replayed message would be checked against its own timestamps.
+            # Entries do not expire for the same reason
+            if (
+                securityLevel > 1
+                and msgAuthoritativeEngineId != snmpEngineID
+                and (
+                    msgAuthoritativeEngineId not in self.__timeline
+                    or msgAuthoritativeEngineId in self.__unverifiedEngines
+                )
+            ):
+                self.__unverifiedEngines.discard(msgAuthoritativeEngineId)
                 self.__timeline[msgAuthoritativeEngineId] = (
                     securityParameters.getComponentByPosition(1),
                     securityParameters.getComponentByPosition(2),
                     securityParameters.getComponentByPosition(2),
                     int(time.time()),
                 )
-
-                if securityLevel > 1 and msgAuthoritativeEngineId != snmpEngineID:
-                    # expiring this entry would let old messages pass again
-                    self.__authenticatedEngines.add(msgAuthoritativeEngineId)
-                    self.__cancel_timeline_expiry(msgAuthoritativeEngineId)
-
-                else:
-                    self.__schedule_timeline_expiry(
-                        msgAuthoritativeEngineId, snmpEngine
-                    )
 
                 debug.logger & debug.FLAG_SM and debug.logger(
                     f"processIncomingMsg: store timeline for securityEngineID {msgAuthoritativeEngineId!r}"
@@ -1604,57 +1598,29 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
             securityStateReference,
         )
 
-    def __schedule_timeline_expiry(self, securityEngineId, snmpEngine):
-        """Register expiry of the cached timeline for *securityEngineId*.
+    def learn_discovered_timeline(self, securityEngineId, securityParameters):
+        """Take engine boots and time from a discovery Report.
 
-        The timeline is refreshed on every authenticated message, so any
-        pending expiry has to be cancelled before a new one is registered.
-        Otherwise the stale registration keeps firing and expires a freshly
-        refreshed entry, and the timeline never survives past its first
-        deadline. Cancelling also keeps the expiry queue from growing by one
-        bucket per received message.
+        Saves the round trip that would otherwise be needed to synchronize the
+        clocks. The Report is not authenticated, so the values only serve until
+        an authenticated message arrives, and never replace ones learned from
+        such a message. The caller must have matched the Report to a request of
+        its own.
         """
-        timerResolution = (
-            snmpEngine.transport_dispatcher is None
-            and 1.0
-            or snmpEngine.transport_dispatcher.get_timer_resolution()  # type: ignore
+        if (
+            securityEngineId in self.__timeline
+            and securityEngineId not in self.__unverifiedEngines
+        ):
+            return
+
+        securityParameters, _ = decoder.decode(
+            securityParameters, asn1Spec=self.__securityParametersSpec
         )
-        expireAt = int(self.__expirationTimer + 300 / timerResolution)
-
-        self.__cancel_timeline_expiry(securityEngineId)
-
-        self.__timelineExpiry[securityEngineId] = expireAt
-        if expireAt not in self.__timelineExpQueue:
-            self.__timelineExpQueue[expireAt] = []
-        self.__timelineExpQueue[expireAt].append(securityEngineId)
-
-    def __cancel_timeline_expiry(self, securityEngineId):
-        """Drop any pending expiry of the timeline for *securityEngineId*."""
-        staleExpireAt = self.__timelineExpiry.pop(securityEngineId, None)
-        if staleExpireAt is not None:
-            staleQueue = self.__timelineExpQueue.get(staleExpireAt)
-            if staleQueue is not None:
-                if securityEngineId in staleQueue:
-                    staleQueue.remove(securityEngineId)
-                if not staleQueue:
-                    del self.__timelineExpQueue[staleExpireAt]
-
-    def __expire_timeline_info(self):
-        if self.__expirationTimer in self.__timelineExpQueue:
-            for engineIdKey in self.__timelineExpQueue[self.__expirationTimer]:
-                # Skip stale registrations: this engine's timeline has been
-                # refreshed since, and its expiry rescheduled to a later tick
-                if self.__timelineExpiry.get(engineIdKey) != self.__expirationTimer:
-                    continue
-                del self.__timelineExpiry[engineIdKey]
-                if engineIdKey in self.__timeline:
-                    del self.__timeline[engineIdKey]
-                    debug.logger & debug.FLAG_SM and debug.logger(
-                        f"__expireTimelineInfo: expiring {engineIdKey!r}"
-                    )
-            del self.__timelineExpQueue[self.__expirationTimer]
-        self.__expirationTimer += 1
-
-    def receive_timer_tick(self, snmpEngine: "SnmpEngine", timeNow):
-        """Receive timer ticks from the transport layer."""
-        self.__expire_timeline_info()
+        engineTime = securityParameters.getComponentByPosition(2)
+        self.__timeline[securityEngineId] = (
+            securityParameters.getComponentByPosition(1),
+            engineTime,
+            engineTime,
+            int(time.time()),
+        )
+        self.__unverifiedEngines.add(securityEngineId)
