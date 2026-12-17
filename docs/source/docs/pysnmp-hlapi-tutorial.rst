@@ -649,6 +649,26 @@ successfully.
    For complete SNMPv3 TRAP examples with full configuration, see
    :doc:`/examples/hlapi/v1arch/asyncio/agent/ntforg/common-notifications`.
 
+Engine Boots
+~~~~~~~~~~~~
+
+An engine with a fixed **SnmpEngineId** counts its restarts in a file, as the
+USM relies on this number to reject recorded messages. If the file gets lost
+the count starts over. Peers may then ignore the engine's notifications, and
+old requests may be accepted again.
+
+The file is stored in the data directory of the current user:
+
+* ``$XDG_STATE_HOME/pysnmp`` or ``~/.local/state/pysnmp`` on Linux
+* ``~/Library/Application Support/pysnmp`` on macOS
+* ``%LOCALAPPDATA%\pysnmp`` on Windows
+
+Set the ``PYSNMP_PERSISTENT_DIR`` environment variable to use another
+directory. Do so for services without a home directory, which otherwise fall
+back to the system temporary directory, and point it to a mounted volume when
+running in a container. When changing from one such directory to another, copy
+the files across first.
+
 High-volume Messaging
 ---------------------
 
