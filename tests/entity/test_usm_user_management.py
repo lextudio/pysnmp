@@ -645,3 +645,111 @@ async def test_protocol_without_a_key_is_refused(agent):
         assert await agent.set(boss, *var_binds) == "inconsistentValue"
         _, (value,) = await agent.request(get_cmd, boss, (agent.name(STATUS, "new"),))
         assert "No Such Instance" in value.prettyPrint()
+
+
+class TestRowsForOtherEngines:
+    """They follow the user they have been made from."""
+
+    REMOTE = rfc1902.OctetString(b"\xff" * 12)
+
+    def lookup(self, agent, name="victim"):
+        usm = agent.engine.security_models[3]
+        controller = agent.engine.message_dispatcher.mib_instrum_controller
+        try:
+            info = usm._SnmpUSMSecurityModel__get_user_info(
+                controller, self.REMOTE, rfc1902.OctetString(name)
+            )
+        except NoSuchInstanceError:
+            return None
+        return tuple(info[2]), bytes(info[3]), tuple(info[4])
+
+    def clone(self, agent, name="victim"):
+        usm = agent.engine.security_models[3]
+        usm._SnmpUSMSecurityModel__clone_user_info(agent.engine, self.REMOTE, name)
+        return self.lookup(agent, name)
+
+    @pytest.mark.asyncio
+    async def test_unchanged(self, agent):
+        row = self.clone(agent)
+        assert row == self.lookup(agent) == self.lookup(agent)
+        name = agent.name(AUTH_KEY_CHANGE)
+        value = agent.key_change("victim-auth", "new-auth-key")
+        assert await agent.set(user("boss"), (name, value)) is None
+        # the key for this engine has nothing to do with those for the others
+        assert self.lookup(agent) == row
+
+    @pytest.mark.asyncio
+    async def test_changed_itself(self, agent):
+        """As after changing the key of the user at the other engine."""
+        protocols = self.clone(agent)[::2]
+        (entry,) = agent.engine.get_mib_builder().import_symbols(
+            "SNMP-USER-BASED-SM-MIB", "usmUserEntry"
+        )
+        index = entry.getInstIdFromIndices(self.REMOTE, "victim")
+        name = USER_ENTRY + (AUTH_KEY_CHANGE,) + index
+        old, new = (
+            bytes(localkey.password_to_key(key, self.REMOTE, sha1))
+            for key in ("victim-auth", "new-auth-key")
+        )
+        mask = sha1(old + RANDOM[:20]).digest()
+        delta = bytes(a ^ b for a, b in zip(mask, new))
+        value = rfc1902.OctetString(RANDOM[:20] + delta)
+        assert await agent.set(user("boss"), (name, value)) is None
+        for _ in range(2):
+            assert self.lookup(agent) == (protocols[0], new, protocols[1])
+
+        no_privacy = rfc1902.ObjectIdentifier(config.USM_PRIV_NONE)
+        name = USER_ENTRY + (PRIV_PROTOCOL,) + index
+        assert await agent.set(user("boss"), (name, no_privacy)) is None
+        assert self.lookup(agent) == (protocols[0], new, config.USM_PRIV_NONE)
+
+        # the user of this engine still decides
+        status = (agent.name(STATUS), NOT_IN_SERVICE)
+        assert await agent.set(user("boss"), status) is None
+        assert self.lookup(agent) is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "column, value",
+        [
+            (STATUS, NOT_IN_SERVICE),
+            (STATUS, rfc1902.Integer32(6)),
+            (PRIV_PROTOCOL, rfc1902.ObjectIdentifier(config.USM_PRIV_NONE)),
+        ],
+    )
+    async def test_changed_over_snmp(self, agent, column, value):
+        assert self.clone(agent)
+        rows = len(user_rows(agent.engine))
+        assert await agent.set(user("boss"), (agent.name(column), value)) is None
+        assert self.lookup(agent) is None
+        assert len(user_rows(agent.engine)) < rows  # it is gone for good
+        assert self.lookup(agent) is None
+
+    @pytest.mark.asyncio
+    async def test_replaced_over_snmp(self, agent):
+        assert self.clone(agent)
+        boss = user("boss")
+        status = agent.name(STATUS)
+        assert await agent.set(boss, (status, rfc1902.Integer32(6))) is None
+        template = rfc1902.ObjectIdentifier(agent.name(STATUS, "boss"))
+        var_binds = (status, CREATE_AND_GO), (agent.name(CLONE_FROM), template)
+        assert await agent.set(boss, *var_binds) is None
+        assert await agent.accepts(user("victim", "boss-auth", "boss-priv"))
+        assert self.lookup(agent) is None
+
+    def test_replaced_by_the_application(self):
+        class Agent:
+            engine = engine.SnmpEngine()
+
+        protocol = config.USM_AUTH_HMAC96_SHA
+        config.add_v3_user(Agent.engine, "victim", protocol, "first-key")
+        row = self.clone(Agent)
+        # as an application may do without the functions of config
+        (key_entry,) = Agent.engine.get_mib_builder().import_symbols(
+            "PYSNMP-USM-MIB", "pysnmpUsmKeyEntry"
+        )
+        index = key_entry.getInstIdFromIndices(Agent.engine.snmpEngineID, "victim")
+        node = key_entry.getNode(key_entry.name + (3,) + index)
+        node.syntax = node.syntax.clone(localkey.hash_passphrase("second-key", sha1))
+        assert self.lookup(Agent) is None
+        assert self.clone(Agent) not in (None, row)

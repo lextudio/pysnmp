@@ -223,6 +223,9 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
         )
         tblIdx = usmUserEntry.getInstIdFromIndices(securityEngineID, userName)
         SnmpUSMSecurityModel.__check_user_active(usmUserEntry, tblIdx)
+        SnmpUSMSecurityModel.__check_derived_user(
+            mibInstrumController, usmUserEntry, tblIdx
+        )
         # Get userName & securityName
         usmUserName = usmUserEntry.getNode(usmUserEntry.name + (2,) + tblIdx).syntax
         usmUserSecurityName = usmUserEntry.getNode(
@@ -283,6 +286,112 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
         )
         return bool(msgFlags & 0x04)
 
+    @staticmethod
+    def __localize_user_keys(usmUserEntry, pysnmpUsmKeyEntry, tblIdx, securityEngineID):
+        """Return the protocols of a user and its keys for another SNMP engine.
+
+        Raises NoSuchInstanceError or UserNotActiveError if there is no such
+        user at the moment, or no master key to compute the keys from.
+        """
+        cls = SnmpUSMSecurityModel
+        cls.__check_user_active(usmUserEntry, tblIdx)
+        usmUserAuthProtocol = usmUserEntry.getNode(
+            usmUserEntry.name + (5,) + tblIdx
+        ).syntax
+        usmUserPrivProtocol = usmUserEntry.getNode(
+            usmUserEntry.name + (8,) + tblIdx
+        ).syntax
+        pysnmpUsmKeyAuth = pysnmpUsmKeyEntry.getNode(
+            pysnmpUsmKeyEntry.name + (3,) + tblIdx
+        )
+        pysnmpUsmKeyPriv = pysnmpUsmKeyEntry.getNode(
+            pysnmpUsmKeyEntry.name + (4,) + tblIdx
+        )
+
+        if usmUserAuthProtocol not in cls.AUTH_SERVICES:
+            raise error.StatusInformation(
+                errorIndication=errind.unsupportedAuthProtocol
+            )
+        if usmUserPrivProtocol not in cls.PRIV_SERVICES:
+            raise error.StatusInformation(
+                errorIndication=errind.unsupportedPrivProtocol
+            )
+        for protocol, noProtocol, masterKey in (
+            (usmUserAuthProtocol, noauth.NoAuth, pysnmpUsmKeyAuth),
+            (usmUserPrivProtocol, nopriv.NoPriv, pysnmpUsmKeyPriv),
+        ):
+            # A user may only have localized keys. The default value of the
+            # columns is all zeros, which would give a key anybody can compute.
+            if protocol != noProtocol.SERVICE_ID and not any(
+                masterKey.syntax.asNumbers()
+            ):
+                debug.logger & debug.FLAG_SM and debug.logger(
+                    f"__localizeUserKeys: no master key at {masterKey.name}"
+                )
+                raise NoSuchInstanceError(name=masterKey.name)
+
+        localAuthKey = cls.AUTH_SERVICES[usmUserAuthProtocol].localize_key(
+            pysnmpUsmKeyAuth.syntax, securityEngineID
+        )
+        localPrivKey = cls.PRIV_SERVICES[usmUserPrivProtocol].localize_key(
+            usmUserAuthProtocol, pysnmpUsmKeyPriv.syntax, securityEngineID
+        )
+        return usmUserAuthProtocol, localAuthKey, usmUserPrivProtocol, localPrivKey
+
+    @staticmethod
+    def __get_user_origin(usmUserEntry, pysnmpUsmKeyEntry, tblIdx):
+        """Return what the rows for other SNMP engines are made from."""
+        SnmpUSMSecurityModel.__check_user_active(usmUserEntry, tblIdx)
+        return tuple(
+            table.getNode(table.name + (column,) + tblIdx).syntax
+            for table, column in (
+                (usmUserEntry, 5),
+                (usmUserEntry, 8),
+                (pysnmpUsmKeyEntry, 3),
+                (pysnmpUsmKeyEntry, 4),
+            )
+        )
+
+    @staticmethod
+    def __check_derived_user(mibInstrumController, usmUserEntry, tblIdx):
+        """Drop a row made for another SNMP engine that is out of date.
+
+        Such a row is a copy of a user of this engine, with the keys for the
+        other one. The user may have been disabled, deleted, or given other
+        protocols or keys since, over SNMP or otherwise. What has been changed
+        in the row itself, such as its keys by a key change, does not matter.
+
+        Raises NoSuchInstanceError if the row has been dropped.
+        """
+        cls = SnmpUSMSecurityModel
+        usmUserCloneFrom = usmUserEntry.getNode(usmUserEntry.name + (4,) + tblIdx)
+        if not usmUserCloneFrom.syntax.hasValue():
+            return
+        # Not zeroDotZero, nor the usmUserCloneFrom of a user created over SNMP
+        baseIdx = tuple(usmUserCloneFrom.syntax)
+        if len(baseIdx) < 3 or baseIdx[: len(usmUserEntry.name)] == usmUserEntry.name:
+            return
+
+        (pysnmpUsmKeyEntry,) = mibInstrumController.get_mib_builder().import_symbols(  # type: ignore
+            "PYSNMP-USM-MIB", "pysnmpUsmKeyEntry"
+        )
+        try:
+            origin = cls.__get_user_origin(usmUserEntry, pysnmpUsmKeyEntry, baseIdx)
+            # A row that was not made here only needs its user
+            if getattr(usmUserCloneFrom, "userOrigin", origin) == origin:
+                return
+        except (NoSuchInstanceError, UserNotActiveError):
+            pass
+
+        debug.logger & debug.FLAG_SM and debug.logger(
+            f"__checkDerivedUser: dropping the outdated row {tblIdx}"
+        )
+        mibInstrumController.write_variables((
+            usmUserEntry.name + (13,) + tblIdx,
+            "destroy",
+        ))
+        raise NoSuchInstanceError(name=usmUserEntry.name + (13,) + tblIdx)
+
     def __clone_user_info(self, snmpEngine: "SnmpEngine", securityEngineID, userName):
         (snmpEngineID,) = snmpEngine.get_mib_builder().import_symbols(  # type: ignore
             "__SNMP-FRAMEWORK-MIB", "snmpEngineID"
@@ -293,52 +402,23 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
         )
         tblIdx1 = usmUserEntry.getInstIdFromIndices(snmpEngineID.syntax, userName)
         self.__check_user_active(usmUserEntry, tblIdx1)
-        # Get proto protocols
         usmUserName = usmUserEntry.getNode(usmUserEntry.name + (2,) + tblIdx1)
         usmUserSecurityName = usmUserEntry.getNode(usmUserEntry.name + (3,) + tblIdx1)
         usmUserCloneFrom = usmUserEntry.getNode(usmUserEntry.name + (4,) + tblIdx1)
-        usmUserAuthProtocol = usmUserEntry.getNode(usmUserEntry.name + (5,) + tblIdx1)
-        usmUserPrivProtocol = usmUserEntry.getNode(usmUserEntry.name + (8,) + tblIdx1)
-        # Get proto keys
         (pysnmpUsmKeyEntry,) = snmpEngine.get_mib_builder().import_symbols(  # type: ignore
             "PYSNMP-USM-MIB", "pysnmpUsmKeyEntry"
         )
-        pysnmpUsmKeyAuth = pysnmpUsmKeyEntry.getNode(
-            pysnmpUsmKeyEntry.name + (3,) + tblIdx1
-        )
-        pysnmpUsmKeyPriv = pysnmpUsmKeyEntry.getNode(
-            pysnmpUsmKeyEntry.name + (4,) + tblIdx1
-        )
+
+        userOrigin = self.__get_user_origin(usmUserEntry, pysnmpUsmKeyEntry, tblIdx1)
 
         # Localize the keys first: there must be no row without them
-
-        if usmUserAuthProtocol.syntax not in self.AUTH_SERVICES:
-            raise error.StatusInformation(
-                errorIndication=errind.unsupportedAuthProtocol
-            )
-        if usmUserPrivProtocol.syntax not in self.PRIV_SERVICES:
-            raise error.StatusInformation(
-                errorIndication=errind.unsupportedPrivProtocol
-            )
-        for protocol, noProtocol, masterKey in (
-            (usmUserAuthProtocol, noauth.NoAuth, pysnmpUsmKeyAuth),
-            (usmUserPrivProtocol, nopriv.NoPriv, pysnmpUsmKeyPriv),
-        ):
-            # A user may only have localized keys. The default value of the
-            # columns is all zeros, which would give a key anybody can compute.
-            if protocol.syntax != noProtocol.SERVICE_ID and not any(
-                masterKey.syntax.asNumbers()
-            ):
-                debug.logger & debug.FLAG_SM and debug.logger(
-                    f"__cloneUserInfo: no master key of user {userName!r}"
-                )
-                raise NoSuchInstanceError(name=masterKey.name)
-
-        localAuthKey = self.AUTH_SERVICES[usmUserAuthProtocol.syntax].localize_key(
-            pysnmpUsmKeyAuth.syntax, securityEngineID
-        )
-        localPrivKey = self.PRIV_SERVICES[usmUserPrivProtocol.syntax].localize_key(
-            usmUserAuthProtocol.syntax, pysnmpUsmKeyPriv.syntax, securityEngineID
+        (
+            usmUserAuthProtocol,
+            localAuthKey,
+            usmUserPrivProtocol,
+            localPrivKey,
+        ) = self.__localize_user_keys(
+            usmUserEntry, pysnmpUsmKeyEntry, tblIdx1, securityEngineID
         )
 
         # Create new row from proto values
@@ -358,18 +438,18 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
             usmUserEntry.name + (3,) + tblIdx2
         ).syntax = usmUserSecurityName.syntax
 
-        # Store a reference to original row
-        usmUserEntry.getNode(
-            usmUserEntry.name + (4,) + tblIdx2
-        ).syntax = usmUserCloneFrom.syntax.clone(tblIdx1)
+        # Store a reference to original row, and what it was like
+        derivedCloneFrom = usmUserEntry.getNode(usmUserEntry.name + (4,) + tblIdx2)
+        derivedCloneFrom.syntax = usmUserCloneFrom.syntax.clone(tblIdx1)
+        derivedCloneFrom.userOrigin = userOrigin
 
         # Set protocols
         usmUserEntry.getNode(
             usmUserEntry.name + (5,) + tblIdx2
-        ).syntax = usmUserAuthProtocol.syntax
+        ).syntax = usmUserAuthProtocol
         usmUserEntry.getNode(
             usmUserEntry.name + (8,) + tblIdx2
-        ).syntax = usmUserPrivProtocol.syntax
+        ).syntax = usmUserPrivProtocol
 
         # Set keys
         pysnmpUsmKeyAuthLocalized = pysnmpUsmKeyEntry.getNode(
@@ -389,9 +469,9 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
         return (
             usmUserName.syntax,
             usmUserSecurityName.syntax,
-            usmUserAuthProtocol.syntax,
+            usmUserAuthProtocol,
             pysnmpUsmKeyAuthLocalized.syntax,
-            usmUserPrivProtocol.syntax,
+            usmUserPrivProtocol,
             pysnmpUsmKeyPrivLocalized.syntax,
         )
 
