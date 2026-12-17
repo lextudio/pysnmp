@@ -178,6 +178,56 @@ class Vacm:
         Raises:
             StatusInformation: If access is denied.
         """
+        self.__check_access(
+            snmpEngine,
+            securityModel,
+            securityName,
+            securityLevel,
+            viewType,
+            contextName,
+            variableName,
+        )
+
+    def is_subtree_visible(
+        self,
+        snmpEngine: "SnmpEngine",
+        securityModel,
+        securityName,
+        securityLevel,
+        viewType,
+        contextName,
+        variableName,
+    ):
+        """Check if access may be allowed to anything at or below a name.
+
+        Lets a search skip whole subtrees. The instances found still have to
+        be checked with :meth:`is_access_allowed`. Takes the same arguments.
+
+        Raises:
+            StatusInformation: If access is denied to the whole subtree.
+        """
+        self.__check_access(
+            snmpEngine,
+            securityModel,
+            securityName,
+            securityLevel,
+            viewType,
+            contextName,
+            variableName,
+            orBelow=True,
+        )
+
+    def __check_access(
+        self,
+        snmpEngine: "SnmpEngine",
+        securityModel,
+        securityName,
+        securityLevel,
+        viewType,
+        contextName,
+        variableName,
+        orBelow=False,
+    ):
         debug.logger & debug.FLAG_ACL and debug.logger(
             "isAccessAllowed: securityModel %s, securityName %s, "
             "securityLevel %s, viewType %s, contextName %s for "
@@ -471,6 +521,15 @@ class Vacm:
 
             # a shorter name never matches, whatever the mask
             if len(variableName) < len(subtree):
+                if (
+                    orBelow
+                    and included
+                    and all(
+                        idx in ignoredSubOids or subOid == pattern[idx]
+                        for idx, subOid in enumerate(variableName)
+                    )
+                ):
+                    return  # the subtree is below the name
                 continue
 
             if ignoredSubOids:

@@ -266,7 +266,10 @@ class CommandResponderBase:
 
     @classmethod
     def verify_access(cls, viewType, varBind, **context) -> "bool | None":
-        """Verify access rights for a single OID-value pair."""
+        """Verify access rights for a single OID-value pair.
+
+        With *subtree* set in the context, the OID stands for everything below.
+        """
         name, val = varBind
 
         snmpEngine: SnmpEngine = context["snmpEngine"]
@@ -282,8 +285,13 @@ class CommandResponderBase:
             execCtx["pdu"].getTagSet(),
         )
 
+        acm = snmpEngine.access_control_model[cls.ACM_ID]
+        check = acm.is_access_allowed
+        if context.get("subtree"):
+            check = getattr(acm, "is_subtree_visible", check)
+
         try:
-            result = snmpEngine.access_control_model[cls.ACM_ID].is_access_allowed(
+            result = check(
                 snmpEngine,
                 securityModel,
                 securityName,

@@ -704,13 +704,15 @@ class MibScalar(MibTree):
     def readTestNext(self, varBind, **context):
         name, val = varBind
 
+        # Skip the instances altogether if none of them may be in the view.
+        # They are checked one by one otherwise.
         acFun = context.get("acFun")
         if acFun:
             if self.maxAccess not in (
                 "read-only",
                 "read-write",
                 "read-create",
-            ) or acFun("read", (name, self.syntax), **context):
+            ) or acFun("read", (self.name, self.syntax), subtree=True, **context):
                 raise error.NoAccessError(name=name, idx=context.get("idx"))
 
         MibTree.readTestNext(self, varBind, **context)
@@ -727,7 +729,7 @@ class MibScalar(MibTree):
                 "read-only",
                 "read-write",
                 "read-create",
-            ) or acFun("read", (name, self.syntax), **context):
+            ) or acFun("read", (self.name, self.syntax), subtree=True, **context):
                 raise error.NoAccessError(name=name, idx=context.get("idx"))
 
         return MibTree.readGetNext(self, varBind, **context)

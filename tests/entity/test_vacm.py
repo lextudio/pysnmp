@@ -418,7 +418,7 @@ def test_inactive_community_row_does_not_authenticate():
 # ---------------------------------------------------------------------------
 
 
-def _is_in_view(families, name):
+def _is_in_view(families, name, check="is_access_allowed"):
     snmpEngine = engine.SnmpEngine()
     config.add_context(snmpEngine, b"")
     config.add_vacm_group(snmpEngine, "grp", 2, "sec")
@@ -426,7 +426,7 @@ def _is_in_view(families, name):
     for subtree, mode, mask in families:
         config.add_vacm_view(snmpEngine, "view", mode, subtree, mask)
     try:
-        snmpEngine.access_control_model[3].is_access_allowed(
+        getattr(snmpEngine.access_control_model[3], check)(
             snmpEngine,
             2,
             rfc1902.OctetString("sec"),
@@ -469,3 +469,19 @@ def test_name_shorter_than_a_wildcard_subtree():
     assert _is_in_view(families, (1, 3, 6, 1, 2, 1, 2, 2, 1, 5, 3))
     assert not _is_in_view(families, (1, 3, 6, 1, 2, 1, 2, 2, 1, 5, 4))
     assert not _is_in_view(families, (1, 3, 6, 1, 2, 1, 2, 2, 1, 5))
+
+
+def test_subtree_check_does_not_relax_the_access_check():
+    """Not even for the request that makes the engine read the view anew."""
+    below = (1, 3, 6, 1, 2, 1, 1, 5, 0)
+    assert not _is_in_view([(below, "included", b"")], below[:-1])
+    assert _is_in_view([(below, "included", b"")], below[:-1], "is_subtree_visible")
+    assert not _is_in_view(
+        [(below, "included", b"")], below[:-2] + (6,), "is_subtree_visible"
+    )
+    assert not _is_in_view([(below, "excluded", b"")], below[:-1], "is_subtree_visible")
+    # any column of the row with the index 3
+    row = ((1, 3, 6, 1, 2, 1, 2, 2, 1, 0, 3), "included", b"\xff\xa0")
+    column = (1, 3, 6, 1, 2, 1, 2, 2, 1, 7)
+    assert not _is_in_view([row], column)
+    assert _is_in_view([row], column, "is_subtree_visible")

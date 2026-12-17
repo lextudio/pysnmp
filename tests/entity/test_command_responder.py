@@ -65,12 +65,6 @@ class Agent:
             (tuple(name), value) for name, value in v2c.apiPDU.get_varbinds(pdu)
         ]
 
-    def parse_errors(self):
-        (counter,) = self.engine.get_mib_builder().import_symbols(
-            "__SNMPv2-MIB", "snmpInASNParseErrs"
-        )
-        return int(counter.syntax)
-
     def assert_no_state(self):
         for responder in self.responders:
             assert not responder._CommandResponderBase__pendingReqs
@@ -80,6 +74,22 @@ class Agent:
             assert not model._cache._Cache__stateReferenceIndex
         for model in self.engine.security_models.values():
             assert model._cache.is_empty()
+
+    def parse_errors(self):
+        (counter,) = self.engine.get_mib_builder().import_symbols(
+            "__SNMPv2-MIB", "snmpInASNParseErrs"
+        )
+        return int(counter.syntax)
+
+    def walk(self, start):
+        """Return the names of all instances after *start*."""
+        names = []
+        while True:
+            _, ((name, value),) = self.request(v2c.GetNextRequestPDU, [start])
+            if isinstance(value, rfc1905.EndOfMibView):
+                return names
+            names.append(name)
+            start = name
 
 
 def _message(module, pdu):
@@ -103,14 +113,45 @@ def test_next_does_not_return_an_excluded_instance():
     assert SYS_NAME not in names
 
 
+def test_next_finds_the_only_instance_in_the_view():
+    """The column of the instance does not have to be in the view."""
+    agent = Agent(("included", SYS_NAME))
+    assert agent.walk((1, 3)) == [SYS_NAME]
+
+
+def test_next_goes_on_after_an_excluded_instance():
+    column = (1, 3, 6, 1, 6, 3, 18, 1, 1, 1, 3)  # snmpCommunitySecurityName
+    agent = Agent(("included", column))
+    for name in ("a", "b", "c"):
+        config.add_v1_system(agent.engine, name, name)
+    rows = agent.walk(column)
+    assert len(rows) >= 3
+
+    config.add_vacm_view(agent.engine, "view", "excluded", rows[1], b"")
+    assert agent.walk(column) == rows[:1] + rows[2:]
+    _, ((name, _),) = agent.request(v2c.GetNextRequestPDU, [rows[1]])
+    assert name == rows[2]
+
+
+def test_next_skips_columns_outside_the_view_at_once():
+    """No instance is looked at if none of the column may be in the view."""
+    agent = Agent(("included", SYS_NAME))
+    vacm = agent.engine.access_control_model[3]
+    is_access_allowed = vacm.is_access_allowed
+    checked = []
+
+    def record(*args):
+        checked.append(tuple(args[-1]))
+        return is_access_allowed(*args)
+
+    vacm.is_access_allowed = record
+    agent.walk((1, 3))
+    assert set(checked) == {SYS_NAME}
+
+
 def test_variables_of_one_request_do_not_affect_each_other():
     agent = Agent(("included", (1, 3, 6, 1, 2, 1)), ("excluded", SYS_NAME))
-    names = [(1, 3)]
-    while True:  # every instance in the view
-        _, ((name, value),) = agent.request(v2c.GetNextRequestPDU, names[-1:])
-        if isinstance(value, rfc1905.EndOfMibView):
-            break
-        names.append(name)
+    names = agent.walk((1, 3))
     names += [SYS_NAME, SYSTEM, (1, 3, 6, 1, 2), (1, 3, 6, 1, 6), (2, 1)]
     expected = [agent.request(v2c.GetNextRequestPDU, [name])[1][0][0] for name in names]
 
@@ -124,16 +165,20 @@ def test_search_is_shared_by_the_variables_of_a_request():
     agent = Agent(("included", SYSTEM))
     checks = []
     vacm = agent.engine.access_control_model[3]
-    is_access_allowed = vacm.is_access_allowed
 
-    def count(*args):
-        checks.append(args)
-        return is_access_allowed(*args)
+    def counted(check):
+        def count(*args):
+            checks.append(args)
+            return check(*args)
 
-    vacm.is_access_allowed = count
+        return count
+
+    vacm.is_access_allowed = counted(vacm.is_access_allowed)
+    vacm.is_subtree_visible = counted(vacm.is_subtree_visible)
     outside = (1, 3, 6, 1, 3)
     agent.request(v2c.GetNextRequestPDU, [outside])
     single = len(checks)
+    assert single
 
     for names, repetitions in ([outside] * 200, None), ([outside], 60):
         checks.clear()
