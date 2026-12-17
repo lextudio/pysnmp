@@ -1178,7 +1178,25 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
                 self._cache.pop(securityStateReference)
                 raise error.StatusInformation(errorIndication=errind.invalidMsg)
         else:
-            # empty username used for engineID discovery
+            # Empty username is only used for engineID discovery, which is
+            # always noAuthNoPriv: there is no key to verify anything with
+            if securityLevel != 1:
+                (usmStatsUnknownUserNames,) = mibBuilder.import_symbols(  # type: ignore
+                    "__SNMP-USER-BASED-SM-MIB", "usmStatsUnknownUserNames"
+                )
+                usmStatsUnknownUserNames.syntax += 1
+                raise error.StatusInformation(
+                    errorIndication=errind.unknownSecurityName,
+                    oid=usmStatsUnknownUserNames.name,
+                    val=usmStatsUnknownUserNames.syntax,
+                    securityStateReference=securityStateReference,
+                    securityLevel=securityLevel,
+                    contextEngineId=contextEngineId,
+                    contextName=contextName,
+                    msgUserName=msgUserName,
+                    maxSizeResponseScopedPDU=maxSizeResponseScopedPDU,
+                )
+
             usmUserName = usmUserSecurityName = b""
             usmUserAuthProtocol = noauth.NoAuth.SERVICE_ID
             usmUserPrivProtocol = nopriv.NoPriv.SERVICE_ID
@@ -1544,6 +1562,29 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
                 msgUserName=msgUserName,
                 maxSizeResponseScopedPDU=maxSizeResponseScopedPDU,
                 PDU=scopedPDU,
+            )
+
+        # Engine discovery never carries notifications, so do not let one
+        # reach the application without a user
+        if (
+            not msgUserName
+            and scopedPDU["data"].getComponent().tagSet
+            in rfc3411.NOTIFICATION_CLASS_PDUS
+        ):
+            (usmStatsUnknownUserNames,) = mibBuilder.import_symbols(  # type: ignore
+                "__SNMP-USER-BASED-SM-MIB", "usmStatsUnknownUserNames"
+            )
+            usmStatsUnknownUserNames.syntax += 1
+            raise error.StatusInformation(
+                errorIndication=errind.unknownSecurityName,
+                oid=usmStatsUnknownUserNames.name,
+                val=usmStatsUnknownUserNames.syntax,
+                securityStateReference=securityStateReference,
+                securityLevel=securityLevel,
+                contextEngineId=contextEngineId,
+                contextName=contextName,
+                msgUserName=msgUserName,
+                maxSizeResponseScopedPDU=maxSizeResponseScopedPDU,
             )
 
         # 3.2.12
