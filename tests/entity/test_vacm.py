@@ -418,23 +418,27 @@ def test_inactive_community_row_does_not_authenticate():
 # ---------------------------------------------------------------------------
 
 
-def _is_in_view(families, name, check="is_access_allowed"):
+def _ask_about_view(families, name, check):
     snmpEngine = engine.SnmpEngine()
     config.add_context(snmpEngine, b"")
     config.add_vacm_group(snmpEngine, "grp", 2, "sec")
     config.add_vacm_access(snmpEngine, "grp", b"", 2, 1, "exact", "view", "", "")
     for subtree, mode, mask in families:
         config.add_vacm_view(snmpEngine, "view", mode, subtree, mask)
+    return getattr(snmpEngine.access_control_model[3], check)(
+        snmpEngine,
+        2,
+        rfc1902.OctetString("sec"),
+        1,
+        "read",
+        rfc1902.OctetString(""),
+        rfc1902.ObjectName(name),
+    )
+
+
+def _is_in_view(families, name, check="is_access_allowed"):
     try:
-        getattr(snmpEngine.access_control_model[3], check)(
-            snmpEngine,
-            2,
-            rfc1902.OctetString("sec"),
-            1,
-            "read",
-            rfc1902.OctetString(""),
-            rfc1902.ObjectName(name),
-        )
+        _ask_about_view(families, name, check)
     except error.StatusInformation as exc:
         assert exc["errorIndication"] == errind.notInView
         return False
@@ -485,3 +489,66 @@ def test_subtree_check_does_not_relax_the_access_check():
     column = (1, 3, 6, 1, 2, 1, 2, 2, 1, 7)
     assert not _is_in_view([row], column)
     assert _is_in_view([row], column, "is_subtree_visible")
+
+
+@pytest.mark.parametrize(
+    "name, expected",
+    [
+        ((1, 3, 5), (1, 3, 6, 1)),
+        ((1, 3, 6, 1, 7), (1, 3, 6, 1, 7)),  # accessible
+        ((1, 3, 6, 1, 4, 0), (1, 3, 6, 1, 4, 5)),
+        ((1, 3, 6, 1, 4, 9), (1, 3, 6, 1, 5)),
+        ((1, 3, 7), None),
+    ],
+)
+def test_next_visible_name(name, expected):
+    families = [
+        ((1, 3, 6, 1), "included", b""),
+        ((1, 3, 6, 1, 4), "excluded", b""),
+        ((1, 3, 6, 1, 4, 5), "included", b""),
+    ]
+    assert _ask_about_view(families, name, "get_next_visible") == expected
+
+
+def test_next_visible_name_in_a_view_of_everything():
+    families = [((), "included", b""), ((1, 3, 6), "excluded", b"")]
+    for name, expected in (
+        ((1, 3, 5), (1, 3, 5)),
+        ((1, 3, 6, 1), (1, 3, 7)),
+        ((2, 1), (2, 1)),
+    ):
+        assert _ask_about_view(families, name, "get_next_visible") == expected
+    families = [((), "excluded", b""), ((1, 3, 6), "included", b"")]
+    assert _ask_about_view(families, (1, 3, 7), "get_next_visible") is None
+
+
+@pytest.mark.parametrize(
+    "mask, expected",
+    [
+        ("1.1.1.1.0", "f0"),
+        (b"\xff\x2e", "ff2e"),  # 0x2e is also a dot
+        (b"\xf0", "f0"),
+        ("", ""),
+    ],
+)
+def test_view_mask_notations(mask, expected):
+    snmpEngine = engine.SnmpEngine()
+    config.add_vacm_view(snmpEngine, "view", "included", (1, 3, 6, 1, 4), mask)
+    (column,) = snmpEngine.get_mib_builder().import_symbols(
+        "SNMP-VIEW-BASED-ACM-MIB", "vacmViewTreeFamilyMask"
+    )
+    assert bytes(column.getNextNode(column.name).syntax).hex() == expected
+
+
+def test_group_row_without_a_name_is_ignored():
+    from pysnmp.proto import error
+
+    snmpEngine = _engine_with_access_rows([(3, 1, "v-noauth")], models=(3,))
+    (entry,) = snmpEngine.get_mib_builder().import_symbols(
+        "SNMP-VIEW-BASED-ACM-MIB", "vacmSecurityToGroupEntry"
+    )
+    status = entry.name + (5,) + entry.getInstIdFromIndices(3, "nameless")
+    snmpEngine.message_dispatcher.mib_instrum_controller.write_variables((status, 4))
+    with pytest.raises(error.StatusInformation):
+        _check(snmpEngine, 3, 1, name="nameless")
+    _check(snmpEngine, 3, 1)

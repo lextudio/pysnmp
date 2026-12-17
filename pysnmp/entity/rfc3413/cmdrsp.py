@@ -245,7 +245,7 @@ class CommandResponderBase:
             except KeyError:
                 errorIndex = 1
 
-            if len(varBinds) > errorIndex:
+            if errorIndex > len(varBinds):
                 errorIndex = 1
 
             # rfc1905: 4.2.1.3
@@ -352,6 +352,30 @@ class CommandResponderBase:
                 # This will cause MibTree to skip this OID-value
                 raise smi_error.NoAccessError(name=name, idx=context.get("idx"))
 
+    @classmethod
+    def skip_hidden(cls, name, **context):
+        """Tell where a search may go on from a name that is not accessible."""
+        snmpEngine: SnmpEngine = context["snmpEngine"]
+        acm = snmpEngine.access_control_model[cls.ACM_ID]
+        if not hasattr(acm, "get_next_visible"):
+            return name
+
+        execCtx = snmpEngine.observer.get_execution_context(
+            "rfc3412.receiveMessage:request"
+        )
+        try:
+            return acm.get_next_visible(
+                snmpEngine,
+                execCtx["securityModel"],
+                execCtx["securityName"],
+                execCtx["securityLevel"],
+                "read",
+                execCtx["contextName"],
+                name,
+            )
+        except error.StatusInformation:
+            return name
+
 
 class GetCommandResponder(CommandResponderBase):
     """SNMP GET command responder."""
@@ -393,7 +417,10 @@ class NextCommandResponder(CommandResponderBase):
         varBinds = v2c.apiPDU.get_varbinds(PDU)
 
         context = dict(
-            snmpEngine=snmpEngine, acFun=self.verify_access, cbCtx=self.cbCtx
+            snmpEngine=snmpEngine,
+            acFun=self.verify_access,
+            skipFun=self.skip_hidden,
+            cbCtx=self.cbCtx,
         )
 
         while True:
@@ -452,6 +479,7 @@ class BulkCommandResponder(CommandResponderBase):
         context = dict(
             snmpEngine=snmpEngine,
             acFun=self.verify_access,
+            skipFun=self.skip_hidden,
             cbCtx=self.cbCtx,
             nextFindings={},  # shared by all repetitions
         )
@@ -478,6 +506,11 @@ class SetCommandResponder(CommandResponderBase):
     """SNMP SET command responder."""
 
     SUPPORTED_PDU_TYPES = (rfc1905.SetRequestPDU.tagSet,)
+
+    _exception_types = (
+        rfc1905.noSuchObject.tagSet,
+        rfc1905.noSuchInstance.tagSet,
+    )
 
     # rfc1905: 4.2.5
     def handle_management_operation(
@@ -506,6 +539,14 @@ class SetCommandResponder(CommandResponderBase):
             instrumError.update(sys.exc_info()[1])
 
         else:
+            # What can not be read back, such as a row that is gone, is
+            # answered with what has been set
+            rspVarBinds = [
+                reqVarBind
+                if rspVarBind[1].tagSet in self._exception_types
+                else rspVarBind
+                for reqVarBind, rspVarBind in zip(varBinds, rspVarBinds)
+            ]
             self.send_varbinds(snmpEngine, stateReference, 0, 0, rspVarBinds)
             self.release_state_information(stateReference)
 

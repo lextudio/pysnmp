@@ -231,7 +231,14 @@ class MibInstrumController(AbstractMibInstrumController):
             if state == "stop":
                 break
 
-            for idx, (name, val) in enumerate(varBinds):
+            # These have to reach all the variables, whatever happens
+            isEnding = state in ("writeCleanup", "writeUndo")
+
+            indexedVarBinds = list(enumerate(varBinds))
+            if state == "writeUndo":
+                indexedVarBinds.reverse()
+
+            for idx, (name, val) in indexedVarBinds:
                 mgmtFun = getattr(mibTree, state, None)
                 if not mgmtFun:
                     raise error.SmiError(f"Unsupported state handler {state} at {self}")
@@ -254,10 +261,14 @@ class MibInstrumController(AbstractMibInstrumController):
                             traceback.format_exception(exc_t, exc_v, exc_tb),
                         )
                     )
+                    if isinstance(exc_v, error.MibOperationError):
+                        if exc_v.get("idx") is None:
+                            exc_v.update({"idx": idx})
                     if origExc is None:  # Take the first exception
                         origExc, origTraceback = exc_v, exc_tb
                     status = "err"
-                    break
+                    if not isEnding:
+                        break
                 else:
                     debug.logger & debug.FLAG_INS and debug.logger(
                         f"flipFlopFsm: fun {mgmtFun} suceeded for {name}={val!r}"

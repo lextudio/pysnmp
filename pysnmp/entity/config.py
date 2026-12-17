@@ -781,8 +781,9 @@ def add_vacm_view(snmpEngine: SnmpEngine, viewName, viewType, subTree, subTreeMa
         snmpEngine, viewName, subTree
     )
 
-    # Allow bitmask specification in form of an OID
-    if rfc1902.OctetString(".").asOctets() in rfc1902.OctetString(subTreeMask):
+    # Allow bitmask specification in form of an OID. In a string of octets a
+    # dot is a part of the bitmask.
+    if isinstance(subTreeMask, str) and "." in subTreeMask:
         subTreeMask = rfc1902.ObjectIdentifier(subTreeMask)
 
     if isinstance(subTreeMask, rfc1902.ObjectIdentifier):

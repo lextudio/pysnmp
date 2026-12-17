@@ -1,5 +1,6 @@
 import pytest
 from pysnmp.hlapi.v1arch.asyncio import *
+from pysnmp.proto.rfc1905 import noSuchObject
 from tests.agent_context import AGENT_PORT, AgentContextManager
 
 
@@ -36,7 +37,8 @@ async def test_v2_get_no_access_object():
             )
 
             assert errorIndication is None
-            assert errorStatus.prettyPrint() == "noAccess"  # v2c and v3 use noAccess
+            assert errorStatus == 0
+            assert varBinds[0][1].tagSet == noSuchObject.tagSet
 
 
 @pytest.mark.asyncio
@@ -53,6 +55,6 @@ async def test_v2_get_legacy_object():
             )
 
             assert errorIndication is None
-            assert (
-                errorStatus.prettyPrint() == "noAccess"
-            )  # PySMI <1.3.0 generates such objects
+            # PySMI <1.3.0 generates such objects
+            assert errorStatus == 0
+            assert varBinds[0][1].tagSet == noSuchObject.tagSet

@@ -5,7 +5,7 @@ from pyasn1.codec.ber import decoder, encoder
 
 from pysnmp.entity import config, engine
 from pysnmp.entity.rfc3413 import cmdrsp, context, ntfrcv
-from pysnmp.proto import rfc1905
+from pysnmp.proto import rfc1902, rfc1905
 from pysnmp.proto.api import v1, v2c
 
 SYSTEM = (1, 3, 6, 1, 2, 1, 1)
@@ -248,3 +248,86 @@ def test_malformed_message_is_counted(message):
     assert agent.parse_errors() == before + 1
     assert not agent.sent
     agent.assert_no_state()
+
+
+def test_unreadable_variable_does_not_spoil_the_others():
+    agent = Agent(("included", SYS_NAME))
+    names = [SYS_CONTACT, SYS_NAME, SYS_NAME + (1,), SYS_NAME[:-1]]
+    status, var_binds = agent.request(v2c.GetRequestPDU, names)
+    assert status == 0
+    assert [name for name, _ in var_binds] == names
+    contact, name, below, column = (value for _, value in var_binds)
+    assert isinstance(contact, rfc1905.NoSuchObject)
+    assert isinstance(name, rfc1902.OctetString)
+    assert isinstance(below, rfc1905.NoSuchInstance)
+    assert isinstance(column, rfc1905.NoSuchObject)
+
+
+class TestSet:
+    @pytest.fixture
+    def agent(self):
+        agent = Agent(("included", SYS_NAME))
+        config.add_vacm_access(
+            agent.engine, "group", b"", 2, 1, "exact", "view", "write", ""
+        )
+        config.add_vacm_view(agent.engine, "write", "included", (1, 3, 6), b"")
+        agent.responders.append(
+            cmdrsp.SetCommandResponder(agent.engine, context.SnmpContext(agent.engine))
+        )
+        return agent
+
+    def set(self, agent, *var_binds):
+        pdu = v2c.SetRequestPDU()
+        v2c.apiPDU.set_defaults(pdu)
+        v2c.apiPDU.set_varbinds(pdu, var_binds)
+        agent.receive(_message(v2c, pdu))
+        response, _ = decoder.decode(agent.sent.pop(), asn1Spec=v2c.Message())
+        pdu = v2c.apiMessage.get_pdu(response)
+        return (
+            v2c.apiPDU.get_error_status(pdu).prettyPrint(),
+            int(v2c.apiPDU.get_error_index(pdu)),
+            [value.prettyPrint() for _, value in v2c.apiPDU.get_varbinds(pdu)],
+        )
+
+    def test_variable_that_can_not_be_read(self, agent):
+        """It has been set, so this is not an error."""
+        value = rfc1902.OctetString("here")
+        assert self.set(agent, (SYS_LOCATION, value)) == ("noError", 0, ["here"])
+
+    @pytest.mark.parametrize("position", [0, 1, 2])
+    def test_error_index(self, agent, position):
+        value = rfc1902.OctetString("x")
+        names = [SYS_CONTACT, SYS_NAME, SYS_LOCATION]
+        names[position] = SYSTEM + (1, 0)  # sysDescr is read-only
+        status, index, _ = self.set(agent, *((name, value) for name in names))
+        assert (status, index) == ("notWritable", position + 1)
+
+
+def test_walk_jumps_to_the_next_visible_row(monkeypatch):
+    """The cost does not depend on the number of rows outside the view."""
+    column = (1, 3, 6, 1, 6, 3, 18, 1, 1, 1, 3)  # snmpCommunitySecurityName
+    agent = Agent(("included", column))
+    for i in range(40):
+        config.add_v1_system(agent.engine, "c%02d" % i, "c%02d" % i)
+    rows = agent.walk(column)
+
+    config.add_vacm_view(agent.engine, "view", "excluded", column, b"")
+    visible = [rows[20], rows[35]]
+    for row in visible:
+        config.add_vacm_view(agent.engine, "view", "included", row, b"")
+
+    acm = agent.engine.access_control_model[3]
+    checks = []
+    check = acm.is_access_allowed
+    monkeypatch.setattr(
+        acm, "is_access_allowed", lambda *args: checks.append(args) or check(*args)
+    )
+    assert agent.walk(column) == visible
+    assert len(checks) < 40
+
+
+def test_walk_in_a_view_of_everything_but_some():
+    agent = Agent(("included", ()), ("excluded", SYS_CONTACT))
+    names = agent.walk(SYSTEM)
+    assert SYS_NAME in names
+    assert SYS_CONTACT not in names
