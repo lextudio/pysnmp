@@ -13,7 +13,7 @@ import pytest
 from pysnmp.carrier.asyncio.dgram import udp
 from pysnmp.entity import config, engine
 from pysnmp.entity.rfc3413 import cmdrsp, context as rfc3413_context
-from pysnmp.proto import rfc1902
+from pysnmp.proto import errind, error, rfc1902
 from pysnmp.hlapi.v3arch.asyncio import (
     CommunityData,
     ContextData,
@@ -411,3 +411,61 @@ def test_inactive_community_row_does_not_authenticate():
 
     with pytest.raises(error.StatusInformation):
         model._com2sec(snmpEngine, community, ("127.0.0.1", 1))
+
+
+# ---------------------------------------------------------------------------
+# View families with wildcards
+# ---------------------------------------------------------------------------
+
+
+def _is_in_view(families, name):
+    snmpEngine = engine.SnmpEngine()
+    config.add_context(snmpEngine, b"")
+    config.add_vacm_group(snmpEngine, "grp", 2, "sec")
+    config.add_vacm_access(snmpEngine, "grp", b"", 2, 1, "exact", "view", "", "")
+    for subtree, mode, mask in families:
+        config.add_vacm_view(snmpEngine, "view", mode, subtree, mask)
+    try:
+        snmpEngine.access_control_model[3].is_access_allowed(
+            snmpEngine,
+            2,
+            rfc1902.OctetString("sec"),
+            1,
+            "read",
+            rfc1902.OctetString(""),
+            rfc1902.ObjectName(name),
+        )
+    except error.StatusInformation as exc:
+        assert exc["errorIndication"] == errind.notInView
+        return False
+    return True
+
+
+SYS_DESCR = (1, 3, 6, 1, 2, 1, 1, 1, 0)
+
+
+@pytest.mark.parametrize(
+    ("wildcard", "literal", "expected"),
+    [("excluded", "included", False), ("included", "excluded", True)],
+)
+def test_wildcard_does_not_change_the_order_of_subtrees(wildcard, literal, expected):
+    """Of two matching subtrees of one length the greater one decides."""
+    families = [
+        ((1, 3, 6, 1, 2, 1), literal, b""),
+        # the mask makes the last sub-identifier a wildcard
+        ((1, 3, 6, 1, 2, 8), wildcard, b"\xfb"),
+    ]
+    assert _is_in_view(families, SYS_DESCR) is expected
+
+
+def test_name_shorter_than_a_wildcard_subtree():
+    """A view of one table row must not break requests for other objects."""
+    families = [
+        ((1, 3, 6, 1, 2, 1, 1), "included", b""),
+        # any column of the row with the index 3
+        ((1, 3, 6, 1, 2, 1, 2, 2, 1, 0, 3), "included", b"\xff\xa0"),
+    ]
+    assert _is_in_view(families, SYS_DESCR)
+    assert _is_in_view(families, (1, 3, 6, 1, 2, 1, 2, 2, 1, 5, 3))
+    assert not _is_in_view(families, (1, 3, 6, 1, 2, 1, 2, 2, 1, 5, 4))
+    assert not _is_in_view(families, (1, 3, 6, 1, 2, 1, 2, 2, 1, 5))

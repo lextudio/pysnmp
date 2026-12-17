@@ -434,19 +434,23 @@ class Vacm:
                     if not (bit & octet) and i * 8 + j < maskLength
                 ]
 
+                pattern = subtree
+
                 if ignoredSubOids:
-                    pattern = list(subtree)
+                    subOids = list(subtree)
 
                     for ignoredSubOid in ignoredSubOids:
-                        pattern[ignoredSubOid] = 0
+                        subOids[ignoredSubOid] = 0
 
-                    subtree = subtree.clone(pattern)
+                    pattern = subtree.clone(subOids)
 
-                entry = subtree, ignoredSubOids, mode == 1
+                entry = subtree, pattern, ignoredSubOids, mode == 1
 
                 self._viewTreeMap[nextMibNode.syntax].append(entry)
 
             for entries in self._viewTreeMap.values():
+                # the last match wins: the longest subtree, then the greatest
+                # one as configured, i.e. regardless of the mask
                 entries.sort(key=lambda x: (len(x[0]), x[0]))
 
             self._viewTreeBranchId = viewTreeBranchId
@@ -463,7 +467,11 @@ class Vacm:
         accessAllowed = False
 
         for entry in entries:
-            subtree, ignoredSubOids, included = entry
+            subtree, pattern, ignoredSubOids, included = entry
+
+            # a shorter name never matches, whatever the mask
+            if len(variableName) < len(subtree):
+                continue
 
             if ignoredSubOids:
                 subOids = list(variableName)
@@ -476,7 +484,7 @@ class Vacm:
             else:
                 normalizedVariableName = variableName
 
-            if subtree.isPrefixOf(normalizedVariableName):
+            if pattern.isPrefixOf(normalizedVariableName):
                 accessAllowed = included
 
         # 3.2.5c
