@@ -90,6 +90,7 @@
 
 # IMPORTANT: customization — import DH core and SMI error types
 from pysnmp.proto.secmod import rfc2786 as _dh_core  # noqa: E402
+from pysnmp.proto.secmod.rfc3414 import keychange as _keychange  # noqa: E402
 from pysnmp.smi import error as _smi_error  # noqa: E402
 
 # MODULE-IDENTITY
@@ -239,20 +240,17 @@ class DHKeyChangeColumn(MibTableColumn):
             return
 
         try:
-            snmp_engine = context["snmpEngine"]
-            exec_ctx = snmp_engine.observer.get_execution_context(
-                "rfc3412.receiveMessage:request"
-            )
-            requester = str(exec_ctx["securityName"])
             (entry,) = mibBuilder.import_symbols(
                 "SNMP-USER-BASED-SM-MIB", "usmUserEntry"
             )
             # usmUserSecurityName is column 3
-            owner = str(entry.getNode(entry.name + (3,) + inst_id).syntax)
+            owner = entry.getNode(entry.name + (3,) + inst_id).syntax
         except Exception:
-            requester = owner = None
+            owner = None
 
-        if requester is None or requester != owner:
+        if owner is None or not _keychange.is_requested_by(
+            context.get("snmpEngine"), owner
+        ):
             raise _smi_error.AuthorizationError(name=name, idx=context.get("idx"))
 
     def _sync_public(self, name: tuple, **context) -> None:

@@ -11,6 +11,9 @@
 # Using Python version 3.12.0 (main, Nov 14 2023, 23:52:11) [Clang 15.0.0 (clang-1500.0.40.1)]
 #
 
+# IMPORTANT: customization — the KeyChange columns are implemented here
+# (search for "customization").
+
 # Import base ASN.1 objects even if this MIB does not use it
 
 (Integer,
@@ -67,6 +70,7 @@
  NotificationType,
  ObjectIdentity,
  MibScalar,
+ MibScalarInstance,
  MibTable,
  MibTableRow,
  MibTableColumn,
@@ -86,6 +90,7 @@
     "NotificationType",
     "ObjectIdentity",
     "MibScalar",
+    "MibScalarInstance",
     "MibTable",
     "MibTableRow",
     "MibTableColumn",
@@ -143,6 +148,114 @@ class KeyChange(TextualConvention, OctetString):
     status = "current"
     if mibBuilder.loadTexts:
         description = "Every definition of an object with this syntax must identify a protocol P, a secret key K, and a hash algorithm H that produces output of L octets. The object's value is a manager-generated, partially-random value which, when modified, causes the value of the secret key K, to be modified via a one-way function. The value of an instance of this object is the concatenation of two components: first a 'random' component and then a 'delta' component. The lengths of the random and delta components are given by the corresponding value of the protocol P; if P requires K to be a fixed length, the length of both the random and delta components is that fixed length; if P allows the length of K to be variable up to a particular maximum length, the length of the random component is that maximum length and the length of the delta component is any length less than or equal to that maximum length. For example, usmHMACMD5AuthProtocol requires K to be a fixed length of 16 octets and L - of 16 octets. usmHMACSHAAuthProtocol requires K to be a fixed length of 20 octets and L - of 20 octets. Other protocols may define other sizes, as deemed appropriate. When a requester wants to change the old key K to a new key keyNew on a remote entity, the 'random' component is obtained from either a true random generator, or from a pseudorandom generator, and the 'delta' component is computed as follows: - a temporary variable is initialized to the existing value of K; - if the length of the keyNew is greater than L octets, then: - the random component is appended to the value of the temporary variable, and the result is input to the the hash algorithm H to produce a digest value, and the temporary variable is set to this digest value; - the value of the temporary variable is XOR-ed with the first (next) L-octets (16 octets in case of MD5) of the keyNew to produce the first (next) L-octets (16 octets in case of MD5) of the 'delta' component. - the above two steps are repeated until the unused portion of the keyNew component is L octets or less, - the random component is appended to the value of the temporary variable, and the result is input to the hash algorithm H to produce a digest value; - this digest value, truncated if necessary to be the same length as the unused portion of the keyNew, is XOR-ed with the unused portion of the keyNew to produce the (final portion of the) 'delta' component. For example, using MD5 as the hash algorithm H: iterations = (lenOfDelta - 1)/16; /* integer division */ temp = keyOld; for (i = 0; i < iterations; i++) { temp = MD5 (temp || random); delta[i*16 .. (i*16)+15] = temp XOR keyNew[i*16 .. (i*16)+15]; } temp = MD5 (temp || random); delta[i*16 .. lenOfDelta-1] = temp XOR keyNew[i*16 .. lenOfDelta-1]; The 'random' and 'delta' components are then concatenated as described above, and the resulting octet string is sent to the recipient as the new value of an instance of this object. At the receiver side, when an instance of this object is set to a new value, then a new value of K is computed as follows: - a temporary variable is initialized to the existing value of K; - if the length of the delta component is greater than L octets, then: - the random component is appended to the value of the temporary variable, and the result is input to the hash algorithm H to produce a digest value, and the temporary variable is set to this digest value; - the value of the temporary variable is XOR-ed with the first (next) L-octets (16 octets in case of MD5) of the delta component to produce the first (next) L-octets (16 octets in case of MD5) of the new value of K. - the above two steps are repeated until the unused portion of the delta component is L octets or less, - the random component is appended to the value of the temporary variable, and the result is input to the hash algorithm H to produce a digest value; - this digest value, truncated if necessary to be the same length as the unused portion of the delta component, is XOR-ed with the unused portion of the delta component to produce the (final portion of the) new value of K. For example, using MD5 as the hash algorithm H: iterations = (lenOfDelta - 1)/16; /* integer division */ temp = keyOld; for (i = 0; i < iterations; i++) { temp = MD5 (temp || random); keyNew[i*16 .. (i*16)+15] = temp XOR delta[i*16 .. (i*16)+15]; } temp = MD5 (temp || random); keyNew[i*16 .. lenOfDelta-1] = temp XOR delta[i*16 .. lenOfDelta-1]; The value of an object with this syntax, whenever it is retrieved by the management protocol, is always the zero length string. Note that the keyOld and keyNew are the localized keys. Note that it is probably wise that when an SNMP entity sends a SetRequest to change a key, that it keeps a copy of the old key until it has confirmed that the key change actually succeeded. "
+
+
+# IMPORTANT: customization
+from pysnmp.proto.secmod.rfc3414 import keychange as _keychange  # noqa: E402
+from pysnmp.smi import error as _smi_error  # noqa: E402
+
+
+class _KeyChangeInstance(MibScalarInstance):
+    """An instance of a KeyChange column: a SET changes the key of the user.
+
+    The value itself is never stored, so that reading it always returns an
+    empty string: together with the old key it would give the new one away.
+    """
+
+    _IS_AUTH = True
+    _IS_OWN = False
+
+    _newKey = _oldKey = None
+
+    def _getUserColumn(self, column):
+        return usmUserEntry.getNode(
+            usmUserEntry.name + (column,) + self.instId
+        ).syntax
+
+    def _getKeyNode(self):
+        (keyEntry,) = mibBuilder.import_symbols("PYSNMP-USM-MIB", "pysnmpUsmKeyEntry")
+        return keyEntry.getNode(
+            keyEntry.name + (1 if self._IS_AUTH else 2,) + self.instId
+        )
+
+    def _computeKey(self, value, **context):
+        """Return the new key, or None if the user has no such key."""
+        from pysnmp.proto.secmod.rfc3414.service import SnmpUSMSecurityModel
+
+        authProtocol = tuple(self._getUserColumn(5))
+        hashFunc = _keychange.HASH_ALGORITHMS.get(authProtocol)
+        if hashFunc is None:
+            return None
+
+        oldKey = bytes(self._getKeyNode().syntax)
+        if not self._IS_AUTH:
+            service = SnmpUSMSecurityModel.PRIV_SERVICES.get(
+                tuple(self._getUserColumn(8))
+            )
+            keySize = getattr(service, "KEY_SIZE", 0)
+            if not keySize:
+                return None
+            oldKey = oldKey[:keySize]
+
+        try:
+            return _keychange.apply_key_change(hashFunc, oldKey, value)
+        except ValueError:
+            raise _smi_error.WrongLengthError(
+                name=self.name, idx=context.get("idx")
+            )
+
+    def writeTest(self, varBind, **context):
+        name, val = varBind
+
+        if val is None:
+            return MibScalarInstance.writeTest(self, varBind, **context)
+
+        if self._IS_OWN and not _keychange.is_requested_by(
+            context.get("snmpEngine"), self._getUserColumn(3)
+        ):
+            raise _smi_error.NoAccessError(name=name, idx=context.get("idx"))
+
+        MibScalarInstance.writeTest(self, (name, b""), **context)
+        self._newKey = self._computeKey(OctetString(val).asOctets(), **context)
+
+    def writeCommit(self, varBind, **context):
+        MibScalarInstance.writeCommit(self, varBind, **context)
+        if self._newKey is not None:
+            node = self._getKeyNode()
+            self._oldKey = node.syntax
+            node.syntax = node.syntax.clone(self._newKey)
+
+    def writeCleanup(self, varBind, **context):
+        self._newKey = self._oldKey = None
+        MibScalarInstance.writeCleanup(self, varBind, **context)
+
+    def writeUndo(self, varBind, **context):
+        if self._oldKey is not None:
+            self._getKeyNode().syntax = self._oldKey
+        self._newKey = self._oldKey = None
+        MibScalarInstance.writeUndo(self, varBind, **context)
+
+    def createTest(self, varBind, **context):
+        name, val = varBind
+
+        # There is no key to change until the user exists
+        if val is not None:
+            raise _smi_error.InconsistentNameError(
+                name=name, idx=context.get("idx")
+            )
+        MibScalarInstance.createTest(self, varBind, **context)
+
+
+class _OwnAuthKeyChangeInstance(_KeyChangeInstance):
+    _IS_OWN = True
+
+
+class _PrivKeyChangeInstance(_KeyChangeInstance):
+    _IS_AUTH = False
+
+
+class _OwnPrivKeyChangeInstance(_PrivKeyChangeInstance):
+    _IS_OWN = True
 
 
 # MIB Managed Objects in the order of their OIDs
@@ -388,6 +501,7 @@ usmUserAuthKeyChange = _UsmUserAuthKeyChange_Object(
     _UsmUserAuthKeyChange_Type()
 )
 usmUserAuthKeyChange.setMaxAccess("read-create")
+usmUserAuthKeyChange.setProtoInstance(_KeyChangeInstance)  # customization
 if mibBuilder.loadTexts:
     usmUserAuthKeyChange.setStatus("current")
 if mibBuilder.loadTexts:
@@ -406,6 +520,7 @@ usmUserOwnAuthKeyChange = _UsmUserOwnAuthKeyChange_Object(
     _UsmUserOwnAuthKeyChange_Type()
 )
 usmUserOwnAuthKeyChange.setMaxAccess("read-create")
+usmUserOwnAuthKeyChange.setProtoInstance(_OwnAuthKeyChangeInstance)  # customization
 if mibBuilder.loadTexts:
     usmUserOwnAuthKeyChange.setStatus("current")
 if mibBuilder.loadTexts:
@@ -442,6 +557,7 @@ usmUserPrivKeyChange = _UsmUserPrivKeyChange_Object(
     _UsmUserPrivKeyChange_Type()
 )
 usmUserPrivKeyChange.setMaxAccess("read-create")
+usmUserPrivKeyChange.setProtoInstance(_PrivKeyChangeInstance)  # customization
 if mibBuilder.loadTexts:
     usmUserPrivKeyChange.setStatus("current")
 if mibBuilder.loadTexts:
@@ -460,6 +576,7 @@ usmUserOwnPrivKeyChange = _UsmUserOwnPrivKeyChange_Object(
     _UsmUserOwnPrivKeyChange_Type()
 )
 usmUserOwnPrivKeyChange.setMaxAccess("read-create")
+usmUserOwnPrivKeyChange.setProtoInstance(_OwnPrivKeyChangeInstance)  # customization
 if mibBuilder.loadTexts:
     usmUserOwnPrivKeyChange.setStatus("current")
 if mibBuilder.loadTexts:

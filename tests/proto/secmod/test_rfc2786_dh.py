@@ -313,7 +313,7 @@ class TestDhValidation:
 
 
 class TestDhOwnColumns:
-    def _setup(self, requester):
+    def _setup(self, requester, securityModel=3):
         from unittest import mock
 
         snmpEngine = _make_usm_engine_with_sha_user()
@@ -333,7 +333,7 @@ class TestDhOwnColumns:
         patcher = mock.patch.object(
             snmpEngine.observer,
             "get_execution_context",
-            return_value={"securityName": requester},
+            return_value={"securityName": requester, "securityModel": securityModel},
         )
         return snmpEngine, col, oid, value, patcher
 
@@ -349,6 +349,13 @@ class TestDhOwnColumns:
         with patcher:
             col.writeTest((oid, value), snmpEngine=snmpEngine)
             col.writeCleanup((oid, value), snmpEngine=snmpEngine)
+
+    def test_community_mapped_to_the_user_cannot_change_key(self):
+        from pysnmp.smi.error import AuthorizationError
+
+        snmpEngine, col, oid, value, patcher = self._setup("testUser", securityModel=2)
+        with patcher, pytest.raises(AuthorizationError):
+            col.writeTest((oid, value), snmpEngine=snmpEngine)
 
     def test_own_column_without_request_context_is_denied(self):
         from pysnmp.smi.error import AuthorizationError

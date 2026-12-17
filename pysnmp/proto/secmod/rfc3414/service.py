@@ -67,6 +67,10 @@ class UsmSecurityParameters(rfc1155.TypeCoercionHackMixIn, univ.Sequence):
     )
 
 
+class UserNotActiveError(Exception):
+    """The user exists in the LCD, but has been taken out of service."""
+
+
 class SnmpUSMSecurityModel(AbstractSecurityModel):
     """The User-based Security Model (USM) implements a security model based on a notion of a principal.
 
@@ -204,6 +208,13 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
         return userName
 
     @staticmethod
+    def __check_user_active(usmUserEntry, tblIdx):
+        # Not the same as a missing user: no other row may replace this one
+        usmUserStatus = usmUserEntry.getNode(usmUserEntry.name + (13,) + tblIdx).syntax
+        if usmUserStatus != 1:
+            raise UserNotActiveError()
+
+    @staticmethod
     def __get_user_info(
         mibInstrumController: MibInstrumController, securityEngineID, userName
     ):
@@ -211,6 +222,7 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
             "SNMP-USER-BASED-SM-MIB", "usmUserEntry"
         )
         tblIdx = usmUserEntry.getInstIdFromIndices(securityEngineID, userName)
+        SnmpUSMSecurityModel.__check_user_active(usmUserEntry, tblIdx)
         # Get userName & securityName
         usmUserName = usmUserEntry.getNode(usmUserEntry.name + (2,) + tblIdx).syntax
         usmUserSecurityName = usmUserEntry.getNode(
@@ -280,6 +292,7 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
             "SNMP-USER-BASED-SM-MIB", "usmUserEntry"
         )
         tblIdx1 = usmUserEntry.getInstIdFromIndices(snmpEngineID.syntax, userName)
+        self.__check_user_active(usmUserEntry, tblIdx1)
         # Get proto protocols
         usmUserName = usmUserEntry.getNode(usmUserEntry.name + (2,) + tblIdx1)
         usmUserSecurityName = usmUserEntry.getNode(usmUserEntry.name + (3,) + tblIdx1)
@@ -540,7 +553,7 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
                             )
                         )
 
-                    except NoSuchInstanceError:
+                    except (NoSuchInstanceError, UserNotActiveError):
                         debug.logger & debug.FLAG_SM and debug.logger(
                             "__generateRequestOrResponseMsg: failed to clone "
                             'USM user for securityEngineID "%s" securityName '
@@ -553,6 +566,14 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
                     raise error.StatusInformation(
                         errorIndication=errind.unknownSecurityName
                     )
+
+            except UserNotActiveError:
+                debug.logger & debug.FLAG_SM and debug.logger(
+                    f"__generateRequestOrResponseMsg: user of {securityName!r} is not active"
+                )
+                raise error.StatusInformation(
+                    errorIndication=errind.unknownSecurityName
+                )
 
             except PyAsn1Error:
                 debug.logger & debug.FLAG_SM and debug.logger(
@@ -1107,24 +1128,24 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
         if msgUserName:
             # 3.2.4
             try:
-                (
-                    usmUserName,
-                    usmUserSecurityName,
-                    usmUserAuthProtocol,
-                    usmUserAuthKeyLocalized,
-                    usmUserPrivProtocol,
-                    usmUserPrivKeyLocalized,
-                ) = self.__get_user_info(
-                    snmpEngine.message_dispatcher.mib_instrum_controller,
-                    msgAuthoritativeEngineId,
-                    msgUserName,
-                )
-                debug.logger & debug.FLAG_SM and debug.logger(
-                    "processIncomingMsg: read user info from LCD"
-                )
-
-            except NoSuchInstanceError:
                 try:
+                    (
+                        usmUserName,
+                        usmUserSecurityName,
+                        usmUserAuthProtocol,
+                        usmUserAuthKeyLocalized,
+                        usmUserPrivProtocol,
+                        usmUserPrivKeyLocalized,
+                    ) = self.__get_user_info(
+                        snmpEngine.message_dispatcher.mib_instrum_controller,
+                        msgAuthoritativeEngineId,
+                        msgUserName,
+                    )
+                    debug.logger & debug.FLAG_SM and debug.logger(
+                        "processIncomingMsg: read user info from LCD"
+                    )
+
+                except NoSuchInstanceError:
                     (
                         usmUserName,
                         usmUserSecurityName,
@@ -1141,29 +1162,29 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
                         "processIncomingMsg: read wildcard user info from LCD"
                     )
 
-                except NoSuchInstanceError:
-                    debug.logger & debug.FLAG_SM and debug.logger(
-                        "processIncomingMsg: unknown securityEngineID {!r} msgUserName {!r}".format(
-                            msgAuthoritativeEngineId, msgUserName
-                        )
+            except (NoSuchInstanceError, UserNotActiveError):
+                debug.logger & debug.FLAG_SM and debug.logger(
+                    "processIncomingMsg: unknown securityEngineID {!r} msgUserName {!r}".format(
+                        msgAuthoritativeEngineId, msgUserName
                     )
+                )
 
-                    (usmStatsUnknownUserNames,) = mibBuilder.import_symbols(  # type: ignore
-                        "__SNMP-USER-BASED-SM-MIB", "usmStatsUnknownUserNames"
-                    )
-                    usmStatsUnknownUserNames.syntax += 1
+                (usmStatsUnknownUserNames,) = mibBuilder.import_symbols(  # type: ignore
+                    "__SNMP-USER-BASED-SM-MIB", "usmStatsUnknownUserNames"
+                )
+                usmStatsUnknownUserNames.syntax += 1
 
-                    raise error.StatusInformation(
-                        errorIndication=errind.unknownSecurityName,
-                        oid=usmStatsUnknownUserNames.name,
-                        val=usmStatsUnknownUserNames.syntax,
-                        securityStateReference=securityStateReference,
-                        securityLevel=securityLevel,
-                        contextEngineId=contextEngineId,
-                        contextName=contextName,
-                        msgUserName=msgUserName,
-                        maxSizeResponseScopedPDU=maxSizeResponseScopedPDU,
-                    )
+                raise error.StatusInformation(
+                    errorIndication=errind.unknownSecurityName,
+                    oid=usmStatsUnknownUserNames.name,
+                    val=usmStatsUnknownUserNames.syntax,
+                    securityStateReference=securityStateReference,
+                    securityLevel=securityLevel,
+                    contextEngineId=contextEngineId,
+                    contextName=contextName,
+                    msgUserName=msgUserName,
+                    maxSizeResponseScopedPDU=maxSizeResponseScopedPDU,
+                )
 
             except PyAsn1Error:
                 debug.logger & debug.FLAG_SM and debug.logger(
