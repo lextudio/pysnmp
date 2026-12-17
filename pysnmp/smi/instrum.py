@@ -281,6 +281,7 @@ class MibInstrumController(AbstractMibInstrumController):
 
     def read_next_variables(self, *varBinds, **context):
         """Read next MIB variables."""
+        context.setdefault("nextFindings", {})
         return self.flip_flop_fsm(self.fsm_read_next_variable, *varBinds, **context)
 
     def write_variables(self, *varBinds, **context):

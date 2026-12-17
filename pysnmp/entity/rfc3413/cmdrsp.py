@@ -428,7 +428,10 @@ class BulkCommandResponder(CommandResponderBase):
         mgmtFun = self.snmpContext.get_mib_instrum(contextName).read_next_variables
 
         context = dict(
-            snmpEngine=snmpEngine, acFun=self.verify_access, cbCtx=self.cbCtx
+            snmpEngine=snmpEngine,
+            acFun=self.verify_access,
+            cbCtx=self.cbCtx,
+            nextFindings={},  # shared by all repetitions
         )
 
         if N:

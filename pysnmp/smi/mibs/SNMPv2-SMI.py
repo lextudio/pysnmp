@@ -197,9 +197,7 @@ OBJECT-IDENTITY
   STATUS {}
   DESCRIPTION "{}"
   REFERENCE "{}"
-""".format(
-            self.getStatus(), self.getDescription(), self.getReference()
-        )
+""".format(self.getStatus(), self.getDescription(), self.getReference())
 
     ## compatibility with legacy code
     def set_status(self, status):
@@ -450,18 +448,10 @@ class MibTree(ObjectType):
         raise error.NoSuchObjectError(name=name, idx=context.get("idx"))
 
     def getNextBranch(self, name, **context):
-        # Start from the beginning
-        if self._vars:
-            first = list(self._vars.keys())[0]
-        else:
-            first = ()
-        if self._vars and name < first:
-            return self._vars[first]
-        else:
-            try:
-                return self._vars[self._vars.next_key(name)]
-            except KeyError:
-                raise error.NoSuchObjectError(name=name, idx=context.get("idx"))
+        try:
+            return self._vars[self._vars.next_key(name)]
+        except KeyError:
+            raise error.NoSuchObjectError(name=name, idx=context.get("idx"))
 
     def getNode(self, name, **context):
         """Return tree node found by name"""
@@ -537,6 +527,16 @@ class MibTree(ObjectType):
         nextName = name
         direction = self.depthFirst
 
+        # What a search going on from a branch finds does not depend on where
+        # it started, so the searches of one request share their findings.
+        # Otherwise each variable could take a walk over the whole tree.
+        findings = context.get("nextFindings")
+        passed = []
+
+        def conclude(finding):
+            if findings is not None:
+                findings.update(dict.fromkeys(passed, finding))
+
         while True:  # NOTE(etingof): linear search here
             if direction == self.depthFirst:
                 direction = self.breadthFirst
@@ -550,7 +550,20 @@ class MibTree(ObjectType):
                 try:
                     node = self.getNextBranch(nextName, **context)
 
+                    if findings is not None:
+                        key = methodName, self.name, node.name
+                        if key in findings:
+                            finding = findings[key]
+                            if finding is None:
+                                raise error.NoSuchObjectError(
+                                    name=name, idx=context.get("idx")
+                                )
+                            conclude(finding)
+                            return finding[0]
+                        passed.append(key)
+
                 except (error.NoSuchInstanceError, error.NoSuchObjectError):
+                    conclude(None)
                     if topOfTheMib:
                         if endOfMib is not None:
                             return name, endOfMib
@@ -561,7 +574,9 @@ class MibTree(ObjectType):
                 nextName = node.name
 
             try:
-                return getattr(node, methodName)((nextName, val), **context)
+                found = getattr(node, methodName)((nextName, val), **context)
+                conclude((found,))
+                return found
 
             except (
                 error.NoAccessError,
@@ -841,12 +856,22 @@ class MibScalarInstance(MibTree):
         if name != self.name or name <= oName or not self.syntax.isValue:
             raise error.NoSuchInstanceError(name=name, idx=context.get("idx"))
 
+        self.__checkNextAccess(name, **context)
+
+    def __checkNextAccess(self, name, **context):
+        # The column only checks the name the search came with, which is not
+        # the name of the instance found.
+        acFun = context.get("acFun")
+        if acFun and acFun("read", (name, self.syntax), **context):
+            raise error.NoAccessError(name=name, idx=context.get("idx"))
+
     def readGetNext(self, varBind, **context):
         name, val = varBind
 
         oName = context.get("oName")
 
         if name == self.name and name > oName and self.syntax.isValue:
+            self.__checkNextAccess(name, **context)
             debug.logger & debug.FLAG_INS and debug.logger(
                 f"readGetNext: {self.name}={self.syntax!r}"
             )
@@ -1048,9 +1073,10 @@ class MibTableColumn(MibScalar):
         self.__createdInstances[name].createCommit(varBind, **context)
 
         # ...commit new column instance
-        self._vars[name], self.__createdInstances[name] = self.__createdInstances[
-            name
-        ], self._vars.get(name)
+        self._vars[name], self.__createdInstances[name] = (
+            self.__createdInstances[name],
+            self._vars.get(name),
+        )
 
     def createCleanup(self, varBind, **context):
         name, val = varBind
