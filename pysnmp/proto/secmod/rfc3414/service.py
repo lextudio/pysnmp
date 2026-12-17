@@ -17,6 +17,7 @@ from pyasn1.error import PyAsn1Error
 from pyasn1.type import constraint, namedtype, univ
 from pysnmp import debug
 from pysnmp.proto import api, errind, error, rfc1155, rfc3411
+from pysnmp.proto.api import verdec
 from pysnmp.proto.secmod.base import AbstractSecurityModel
 from pysnmp.proto.secmod.eso.priv import aes192, aes256, des3
 from pysnmp.proto.secmod.rfc3414.auth import hmacmd5, hmacsha, noauth
@@ -982,7 +983,7 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
         )
 
         # 3.2.1
-        securityParameters, rest = decoder.decode(
+        securityParameters, rest = verdec.decode_message(
             securityParameters, asn1Spec=self.__securityParametersSpec
         )
 
@@ -1503,7 +1504,9 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
                 0
             ).getComponentByPosition(0)
             try:
-                scopedPDU, rest = decoder.decode(decryptedData, asn1Spec=scopedPduSpec)
+                scopedPDU, rest = verdec.decode_message(
+                    decryptedData, asn1Spec=scopedPduSpec
+                )
 
             except PyAsn1Error:
                 debug.logger & debug.FLAG_SM and debug.logger(

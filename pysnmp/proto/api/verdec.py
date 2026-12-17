@@ -28,5 +28,16 @@ def decode_message_version(wholeMsg):
         if eoo.endOfOctets.isSameTypeWith(ver):
             raise ProtocolError("EOO at SNMP version component")
         return ver
-    except PyAsn1Error as exc:
+    except (PyAsn1Error, IndexError, TypeError, ValueError) as exc:
         raise ProtocolError("Invalid BER at SNMP version component: %s" % exc)
+
+
+def decode_message(substrate, **options):
+    """Decode BER, reporting any malformed input as PyAsn1Error.
+
+    On some malformed input the decoder fails with other exceptions.
+    """
+    try:
+        return decoder.decode(substrate, **options)
+    except (IndexError, TypeError, ValueError) as exc:
+        raise PyAsn1Error(f"Malformed BER: {exc}") from exc

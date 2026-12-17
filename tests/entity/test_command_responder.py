@@ -1,11 +1,12 @@
 """Command responders handling requests fed to the message dispatcher."""
 
+import pytest
 from pyasn1.codec.ber import decoder, encoder
 
 from pysnmp.entity import config, engine
-from pysnmp.entity.rfc3413 import cmdrsp, context
+from pysnmp.entity.rfc3413 import cmdrsp, context, ntfrcv
 from pysnmp.proto import rfc1905
-from pysnmp.proto.api import v2c
+from pysnmp.proto.api import v1, v2c
 
 SYSTEM = (1, 3, 6, 1, 2, 1, 1)
 SYS_CONTACT = SYSTEM + (4, 0)
@@ -63,6 +64,16 @@ class Agent:
         return int(v2c.apiPDU.get_error_status(pdu)), [
             (tuple(name), value) for name, value in v2c.apiPDU.get_varbinds(pdu)
         ]
+
+    def assert_no_state(self):
+        for responder in self.responders:
+            assert not responder._CommandResponderBase__pendingReqs
+        dispatcher = self.engine.message_dispatcher
+        assert not dispatcher._MsgAndPduDispatcher__transportInfo
+        for model in self.engine.message_processing_subsystems.values():
+            assert not model._cache._Cache__stateReferenceIndex
+        for model in self.engine.security_models.values():
+            assert model._cache.is_empty()
 
 
 def _message(module, pdu):
@@ -126,3 +137,65 @@ def test_search_is_shared_by_the_variables_of_a_request():
         _, var_binds = agent.request(pdu_class, names, repetitions)
         assert all(isinstance(v, rfc1905.EndOfMibView) for _, v in var_binds)
         assert len(checks) <= single
+
+
+@pytest.mark.parametrize(
+    ("variables", "repetitions", "non_repeaters", "expected"),
+    [(100, 10, 0, 64), (100, 10, 10, 74), (10, 10, 0, 60), (3, 0, 0, 0), (3, 0, 2, 2)],
+)
+def test_bulk_of_any_shape_is_answered(variables, repetitions, non_repeaters, expected):
+    agent = Agent(("included", SYSTEM))
+    status, var_binds = agent.request(
+        v2c.GetBulkRequestPDU, [SYSTEM] * variables, repetitions, non_repeaters
+    )
+    assert (status, len(var_binds)) == (0, expected)
+
+
+def test_failed_request_leaves_no_state():
+    agent = Agent(("included", SYSTEM))
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("bug in the application")
+
+    agent.responders[0].handle_management_operation = fail
+    with pytest.raises(RuntimeError):
+        agent.request(v2c.GetRequestPDU, [SYS_NAME])
+    agent.assert_no_state()
+
+
+def test_malformed_trap_leaves_no_state():
+    agent = Agent(("included", SYSTEM))
+    received = []
+    ntfrcv.NotificationReceiver(agent.engine, lambda *args: received.append(args))
+    trap = v1.TrapPDU()
+    v1.apiTrapPDU.set_defaults(trap)
+    message = bytearray(_message(v1, trap))
+    generic_trap = message.index(b"\x02\x01\x00\x02\x01\x00\x43")
+    message[generic_trap + 2] = 99
+
+    with pytest.raises(Exception):
+        agent.receive(bytes(message))
+    assert not received
+    agent.assert_no_state()
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        # not a SEQUENCE
+        "612602010104067075626c6963a037020101020100020100300e300c06082b060102010101000500",
+        # indefinite length
+        "304502010104067075626c6963a3380204009baa16020100020100302a308006082b0601020101"
+        "05000500300c06082b067f02010105000500300c06082b0601020101050005",
+    ],
+)
+def test_malformed_message_is_counted(message):
+    agent = Agent(("included", SYSTEM))
+    (counter,) = agent.engine.get_mib_builder().import_symbols(
+        "__SNMPv2-MIB", "snmpInASNParseErrs"
+    )
+    before = int(counter.syntax)
+    agent.receive(bytes.fromhex(message))
+    assert int(counter.syntax) == before + 1
+    assert not agent.sent
+    agent.assert_no_state()

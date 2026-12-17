@@ -73,6 +73,16 @@ class AbstractMessageProcessingModel:
         except error.ProtocolError:
             pass  # XXX maybe these should all follow some scheme?
 
+    def release_request_state(self, snmpEngine: "SnmpEngine", stateReference):
+        """Forget a request that is not going to be responded to."""
+        try:
+            request = self._cache.pop_by_state_reference(stateReference)
+            snmpEngine.security_models[
+                int(request["securityModel"])
+            ].release_state_information(request["securityStateReference"])
+        except (KeyError, error.ProtocolError):
+            pass  # responded to or released already
+
     def receive_timer_tick(self, snmpEngine: "SnmpEngine", timeNow):
         """Process a timer tick."""
         self._cache.expire_caches()

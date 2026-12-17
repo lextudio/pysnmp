@@ -97,8 +97,11 @@ class MsgAndPduDispatcher:
         # 4.3.4
         if contextEngineId is None:
             # Default to local snmpEngineId
-            (contextEngineId,) = self.mib_instrum_controller.get_mib_builder().import_symbols(  # type: ignore
-                "__SNMP-FRAMEWORK-MIB", "snmpEngineID"  # type: ignore
+            (contextEngineId,) = (
+                self.mib_instrum_controller.get_mib_builder().import_symbols(  # type: ignore
+                    "__SNMP-FRAMEWORK-MIB",
+                    "snmpEngineID",  # type: ignore
+                )
             )
 
         for pduType in pduTypes:
@@ -325,16 +328,21 @@ class MsgAndPduDispatcher:
             raise
 
         # Handle oversized messages XXX transport constrains?
-        (
-            snmpEngineMaxMessageSize,
-        ) = self.mib_instrum_controller.get_mib_builder().import_symbols(  # type: ignore
-            "__SNMP-FRAMEWORK-MIB", "snmpEngineMaxMessageSize"  # type: ignore
+        (snmpEngineMaxMessageSize,) = (
+            self.mib_instrum_controller.get_mib_builder().import_symbols(  # type: ignore
+                "__SNMP-FRAMEWORK-MIB",
+                "snmpEngineMaxMessageSize",  # type: ignore
+            )
         )
         if (
             snmpEngineMaxMessageSize.syntax
             and len(outgoingMessage) > snmpEngineMaxMessageSize.syntax
         ):
-            (snmpSilentDrops,) = self.mib_instrum_controller.get_mib_builder().import_symbols("__SNMPv2-MIB", "snmpSilentDrops")  # type: ignore
+            (snmpSilentDrops,) = (
+                self.mib_instrum_controller.get_mib_builder().import_symbols(
+                    "__SNMPv2-MIB", "snmpSilentDrops"
+                )
+            )  # type: ignore
             snmpSilentDrops.syntax += 1
             raise error.StatusInformation(errorIndication=errind.tooBig)
 
@@ -381,10 +389,11 @@ class MsgAndPduDispatcher:
             msgVersion = verdec.decode_message_version(wholeMsg)
 
         except error.ProtocolError:
-            (
-                snmpInASNParseErrs,
-            ) = self.mib_instrum_controller.get_mib_builder().import_symbols(  # type: ignore
-                "__SNMPv2-MIB", "snmpInASNParseErrs"  # type: ignore
+            (snmpInASNParseErrs,) = (
+                self.mib_instrum_controller.get_mib_builder().import_symbols(  # type: ignore
+                    "__SNMPv2-MIB",
+                    "snmpInASNParseErrs",  # type: ignore
+                )
             )
             snmpInASNParseErrs.syntax += 1
             return b""  # n.b the whole buffer gets dropped
@@ -400,7 +409,11 @@ class MsgAndPduDispatcher:
             mpHandler = snmpEngine.message_processing_subsystems[messageProcessingModel]
 
         except KeyError:
-            (snmpInBadVersions,) = self.mib_instrum_controller.get_mib_builder().import_symbols("__SNMPv2-MIB", "snmpInBadVersions")  # type: ignore
+            (snmpInBadVersions,) = (
+                self.mib_instrum_controller.get_mib_builder().import_symbols(
+                    "__SNMPv2-MIB", "snmpInBadVersions"
+                )
+            )  # type: ignore
             snmpInBadVersions.syntax += 1
             return restOfWholeMsg
 
@@ -475,10 +488,11 @@ class MsgAndPduDispatcher:
             # 4.2.2.1.2
             if processPdu is None:
                 # 4.2.2.1.2.a
-                (
-                    snmpUnknownPDUHandlers,
-                ) = self.mib_instrum_controller.get_mib_builder().import_symbols(
-                    "__SNMP-MPD-MIB", "snmpUnknownPDUHandlers"  # type: ignore
+                (snmpUnknownPDUHandlers,) = (
+                    self.mib_instrum_controller.get_mib_builder().import_symbols(
+                        "__SNMP-MPD-MIB",
+                        "snmpUnknownPDUHandlers",  # type: ignore
+                    )
                 )
                 snmpUnknownPDUHandlers.syntax += 1
 
@@ -558,27 +572,34 @@ class MsgAndPduDispatcher:
                     )
 
                 # 4.2.2.1.3
-                processPdu(
-                    snmpEngine,
-                    messageProcessingModel,
-                    securityModel,
-                    securityName,
-                    securityLevel,
-                    contextEngineId,
-                    contextName,
-                    pduVersion,
-                    PDU,
-                    maxSizeResponseScopedPDU,
-                    stateReference,
-                )
+                try:
+                    processPdu(
+                        snmpEngine,
+                        messageProcessingModel,
+                        securityModel,
+                        securityName,
+                        securityLevel,
+                        contextEngineId,
+                        contextName,
+                        pduVersion,
+                        PDU,
+                        maxSizeResponseScopedPDU,
+                        stateReference,
+                    )
 
-                snmpEngine.observer.clear_execution_context(
-                    snmpEngine, "rfc3412.receiveMessage:request"
-                )
+                except Exception:
+                    if stateReference is not None:
+                        mpHandler.release_request_state(snmpEngine, stateReference)
+                    raise
 
-                # legacy
-                if stateReference is not None:
-                    del self.__transportInfo[stateReference]
+                finally:
+                    snmpEngine.observer.clear_execution_context(
+                        snmpEngine, "rfc3412.receiveMessage:request"
+                    )
+
+                    # legacy
+                    if stateReference is not None:
+                        del self.__transportInfo[stateReference]
 
                 debug.logger & debug.FLAG_DSP and debug.logger(
                     "receiveMessage: processPdu succeeded"
@@ -592,10 +613,11 @@ class MsgAndPduDispatcher:
 
             # 4.2.2.2.2
             if cachedParams is None:
-                (
-                    snmpUnknownPDUHandlers,
-                ) = self.mib_instrum_controller.get_mib_builder().import_symbols(
-                    "__SNMP-MPD-MIB", "snmpUnknownPDUHandlers"  # type: ignore
+                (snmpUnknownPDUHandlers,) = (
+                    self.mib_instrum_controller.get_mib_builder().import_symbols(
+                        "__SNMP-MPD-MIB",
+                        "snmpUnknownPDUHandlers",  # type: ignore
+                    )
                 )
                 snmpUnknownPDUHandlers.syntax += 1
                 return restOfWholeMsg

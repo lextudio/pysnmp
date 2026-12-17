@@ -201,6 +201,14 @@ class CommandResponderBase:
             statusInformation,
         )
 
+        try:
+            self.__process_request(snmpEngine, stateReference, contextName, PDU)
+        finally:
+            self.release_state_information(stateReference)
+
+    def __process_request(self, snmpEngine, stateReference, contextName, PDU):
+        statusInformation = self.__pendingReqs[stateReference][-1]
+
         # 3.2.5
         varBinds = v2c.apiPDU.get_varbinds(PDU)
 
@@ -220,6 +228,10 @@ class CommandResponderBase:
             debug.logger & debug.FLAG_APP and debug.logger(
                 f"processPdu: stateReference {stateReference}, errorIndication {errorIndication}"
             )
+            if not isinstance(errorIndication, smi_error.MibOperationError):
+                # carries no details
+                errorIndication = smi_error.GenError()
+
             if "oid" in errorIndication:
                 # Request REPORT generation
                 statusInformation["oid"] = errorIndication["oid"]
@@ -251,8 +263,6 @@ class CommandResponderBase:
                 "processPdu: stateReference %s, error "
                 "%s" % (stateReference, sys.exc_info()[1])
             )
-
-        self.release_state_information(stateReference)
 
     @classmethod
     def verify_access(cls, viewType, varBind, **context) -> "bool | None":
@@ -418,7 +428,11 @@ class BulkCommandResponder(CommandResponderBase):
         M = int(maxRepetitions)
         R = max(len(reqVarBinds) - N, 0)
 
-        if R:
+        if R > self.max_varbinds:
+            # not even one repetition fits, so return the beginning of it
+            R = self.max_varbinds
+            M = min(M, 1)
+        elif R:
             M = min(M, self.max_varbinds // R)
 
         debug.logger & debug.FLAG_APP and debug.logger(
@@ -441,18 +455,15 @@ class BulkCommandResponder(CommandResponderBase):
         else:
             rspVarBinds = []
 
-        varBinds = reqVarBinds[-R:]
+        varBinds = reqVarBinds[N : N + R]
 
         while M and R:
             rspVarBinds.extend(mgmtFun(*varBinds, **context))
             varBinds = rspVarBinds[-R:]
             M -= 1
 
-        if len(rspVarBinds):
-            self.send_varbinds(snmpEngine, stateReference, 0, 0, rspVarBinds)
-            self.release_state_information(stateReference)
-        else:
-            raise smi_error.SmiError()
+        self.send_varbinds(snmpEngine, stateReference, 0, 0, rspVarBinds)
+        self.release_state_information(stateReference)
 
 
 class SetCommandResponder(CommandResponderBase):

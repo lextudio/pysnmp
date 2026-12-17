@@ -9,10 +9,11 @@ from __future__ import annotations
 import sys
 from typing import TYPE_CHECKING
 
-from pyasn1.codec.ber import decoder, eoo
+from pyasn1.codec.ber import eoo
 from pyasn1.type import constraint, namedtype, univ
 from pysnmp import debug
 from pysnmp.proto import api, errind, error, rfc1905, rfc3411
+from pysnmp.proto.api import verdec
 from pysnmp.proto.mpmod.base import AbstractMessageProcessingModel
 from pysnmp.proto.secmod.base import AbstractSecurityModel
 
@@ -622,7 +623,9 @@ class SnmpV3MessageProcessingModel(AbstractMessageProcessingModel):
     ):
         """Prepare SNMP message data elements."""
         # 7.2.2
-        msg, restOfwholeMsg = decoder.decode(wholeMsg, asn1Spec=self._snmpMsgSpec)
+        msg, restOfwholeMsg = verdec.decode_message(
+            wholeMsg, asn1Spec=self._snmpMsgSpec
+        )
 
         debug.logger & debug.FLAG_MP and debug.logger(
             f"prepareDataElements: {msg.prettyPrint()}"
