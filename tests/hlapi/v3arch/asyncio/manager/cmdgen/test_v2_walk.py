@@ -12,7 +12,7 @@ from pysnmp.hlapi.v3arch.asyncio import (
 )
 from tests.agent_context import AGENT_PORT, AgentContextManager
 
-total_count = 212  # 267
+total_count = 184
 
 
 @pytest.mark.asyncio

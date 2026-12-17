@@ -159,7 +159,7 @@ if mibBuilder.loadTexts:
 pysnmpUsmSecretUserName = MibTableColumn(
     (1, 3, 6, 1, 4, 1, 20408, 3, 1, 1, 1, 2, 1, 1),
     SnmpAdminString().subtype(subtypeSpec=ValueSizeConstraint(1, 32)),
-)
+).setMaxAccess("not-accessible")
 if mibBuilder.loadTexts:
     pysnmpUsmSecretUserName.setStatus("current")
 if mibBuilder.loadTexts:
@@ -171,7 +171,7 @@ pysnmpUsmSecretAuthKey = MibTableColumn(
     OctetString("\x00\x00\x00\x00\x00\x00\x00\x00").subtype(
         subtypeSpec=ValueSizeConstraint(8, 65535)
     ),
-)
+).setMaxAccess("not-accessible")
 if mibBuilder.loadTexts:
     pysnmpUsmSecretAuthKey.setStatus("current")
 if mibBuilder.loadTexts:
@@ -183,7 +183,7 @@ pysnmpUsmSecretPrivKey = MibTableColumn(
     OctetString("\x00\x00\x00\x00\x00\x00\x00\x00").subtype(
         subtypeSpec=ValueSizeConstraint(8, 65535)
     ),
-)
+).setMaxAccess("not-accessible")
 if mibBuilder.loadTexts:
     pysnmpUsmSecretPrivKey.setStatus("current")
 if mibBuilder.loadTexts:
@@ -222,7 +222,7 @@ pysnmpUsmKeyAuthLocalized = MibTableColumn(
     OctetString("\x00\x00\x00\x00\x00\x00\x00\x00").subtype(
         subtypeSpec=ValueSizeConstraint(8, 64)
     ),
-)
+).setMaxAccess("not-accessible")
 if mibBuilder.loadTexts:
     pysnmpUsmKeyAuthLocalized.setStatus("current")
 if mibBuilder.loadTexts:
@@ -234,7 +234,7 @@ pysnmpUsmKeyPrivLocalized = MibTableColumn(
     OctetString("\x00\x00\x00\x00\x00\x00\x00\x00").subtype(
         subtypeSpec=ValueSizeConstraint(8, 64)
     ),
-)
+).setMaxAccess("not-accessible")
 if mibBuilder.loadTexts:
     pysnmpUsmKeyPrivLocalized.setStatus("current")
 if mibBuilder.loadTexts:
@@ -246,7 +246,7 @@ pysnmpUsmKeyAuth = MibTableColumn(
     OctetString("\x00\x00\x00\x00\x00\x00\x00\x00").subtype(
         subtypeSpec=ValueSizeConstraint(8, 64)
     ),
-)
+).setMaxAccess("not-accessible")
 if mibBuilder.loadTexts:
     pysnmpUsmKeyAuth.setStatus("current")
 if mibBuilder.loadTexts:
@@ -256,7 +256,7 @@ pysnmpUsmKeyPriv = MibTableColumn(
     OctetString("\x00\x00\x00\x00\x00\x00\x00\x00").subtype(
         subtypeSpec=ValueSizeConstraint(8, 64)
     ),
-)
+).setMaxAccess("not-accessible")
 if mibBuilder.loadTexts:
     pysnmpUsmKeyPriv.setStatus("current")
 if mibBuilder.loadTexts:
