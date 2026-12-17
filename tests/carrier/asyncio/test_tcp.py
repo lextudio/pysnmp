@@ -1,6 +1,7 @@
 """Tests for TCP asyncio stream transport."""
 
 import asyncio
+import socket
 import struct
 from unittest import mock
 
@@ -133,6 +134,65 @@ def test_single_complete_message_delivered():
         assert received[0] == msg
     finally:
         loop.close()
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"\x30\x84\x7f\xff\xff\xff",  # 2 GB announced
+        b"\x30\x83\x01\x00\x00",  # just over the limit
+        b"\x30\x80\x02\x01\x00\x00\x00",  # indefinite length
+        b"GET / HTTP/1.1\r\n",
+    ],
+)
+def test_stream_without_a_valid_message_is_closed(data):
+    loop, transport, proto, received = _make_transport_and_proto()
+    try:
+        good = _make_ber_message(b"\x02\x01\x00")
+        proto.data_received(good + data)
+        proto._transport.close.assert_called_once_with()
+        # whatever still arrives is not kept
+        proto.data_received(b"A" * 100000)
+        proto.data_received(good)
+        assert len(proto._buffer) == 0
+        loop.run_until_complete(asyncio.sleep(0))
+        assert received == [good]
+    finally:
+        loop.close()
+
+
+def test_longest_message_is_delivered():
+    loop, transport, proto, received = _make_transport_and_proto()
+    try:
+        msg = _make_ber_message(bytes(transport.MAX_MESSAGE_SIZE - 4))
+        for start in range(0, len(msg), 1000):
+            proto.data_received(msg[start : start + 1000])
+        loop.run_until_complete(asyncio.sleep(0))
+        assert received == [msg]
+        proto._transport.close.assert_not_called()
+    finally:
+        loop.close()
+
+
+def test_messages_for_a_peer_that_is_down_are_dropped():
+    async def run():
+        with socket.socket() as unused:
+            unused.bind(("127.0.0.1", 0))
+            address = unused.getsockname()
+        transport = TcpAsyncioTransport(loop=asyncio.get_running_loop())
+        with mock.patch.object(
+            transport.loop, "create_connection", wraps=transport.loop.create_connection
+        ) as connect:
+            transport.send_message(b"first", address)
+            transport.send_message(b"second", address)
+            assert len(transport._pending_writes) == 2
+            assert connect.call_count == 1
+            while transport._connect_tasks:
+                await asyncio.sleep(0.01)
+        assert transport._pending_writes == []
+        assert not transport._connecting
+
+    asyncio.run(run())
 
 
 def test_fragmented_message_buffered_then_delivered():
