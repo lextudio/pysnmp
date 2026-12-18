@@ -6,6 +6,7 @@
 #
 import sys
 
+from pyasn1.error import PyAsn1Error
 
 from pysnmp import debug, nextid
 from pysnmp.entity.engine import SnmpEngine
@@ -376,11 +377,11 @@ class NotificationOriginator:
 
         mibBuilder = snmpEngine.get_mib_builder()
 
-        if contextName:
-            (__SnmpAdminString,) = mibBuilder.import_symbols(
-                "SNMP-FRAMEWORK-MIB", "SnmpAdminString"
-            )
-            contextName = __SnmpAdminString(contextName)
+        # the default context, "", is a context name as any other
+        (__SnmpAdminString,) = mibBuilder.import_symbols(
+            "SNMP-FRAMEWORK-MIB", "SnmpAdminString"
+        )
+        contextName = __SnmpAdminString(contextName or "")
 
         # 3.3
         notifyTag, notifyType = config.get_notification_info(
@@ -442,19 +443,27 @@ class NotificationOriginator:
         )
 
         for targetAddrName in config.get_target_names(snmpEngine, notifyTag):
-            (
-                transportDomain,
-                transportAddress,
-                timeout,
-                retryCount,
-                params,
-            ) = config.get_target_address(snmpEngine, targetAddrName)
-            (
-                messageProcessingModel,
-                securityModel,
-                securityName,
-                securityLevel,
-            ) = config.get_target_parameters(snmpEngine, params)
+            try:
+                (
+                    transportDomain,
+                    transportAddress,
+                    timeout,
+                    retryCount,
+                    params,
+                ) = config.get_target_address(snmpEngine, targetAddrName)
+                (
+                    messageProcessingModel,
+                    securityModel,
+                    securityName,
+                    securityLevel,
+                ) = config.get_target_parameters(snmpEngine, params)
+            except (error.PySnmpError, PyAsn1Error) as exc:
+                # A target that is not in order, or not in service, does not
+                # keep the notification from the other ones
+                debug.logger & debug.FLAG_APP and debug.logger(
+                    f"sendVarBinds: skipping target {targetAddrName}: {exc}"
+                )
+                continue
 
             # 3.3.1 XXX
             # XXX filtering's yet to be implemented
@@ -475,9 +484,13 @@ class NotificationOriginator:
                 )
             )
 
-            for varName, varVal in inputVarBinds:
-                if varName in (sysUpTime, snmpTrapOID):
-                    continue
+            # The notification itself, which is the value of snmpTrapOID.0,
+            # and each of its objects have to be in the notify view
+            for varName in [inputVarBinds[1][1]] + [
+                name
+                for name, _ in inputVarBinds
+                if name not in (sysUpTime, snmpTrapOID)
+            ]:
                 try:
                     snmpEngine.access_control_model[self.ACM_ID].is_access_allowed(
                         snmpEngine,
@@ -495,11 +508,17 @@ class NotificationOriginator:
 
                 except error.StatusInformation:
                     debug.logger & debug.FLAG_APP and debug.logger(
-                        "sendVarBinds: ACL denied access for OID {} securityName {}, droppping notification".format(
-                            varName, securityName
+                        "sendVarBinds: ACL denied access for OID {} securityName {}, not sending to target {}".format(
+                            varName, securityName, targetAddrName
                         )
                     )
-                    return
+                    break
+            else:
+                varName = None
+
+            # this target does not get it, the other ones may
+            if varName is not None:
+                continue
 
             # 3.3.4
             if notifyType == 1:

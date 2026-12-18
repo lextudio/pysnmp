@@ -173,7 +173,10 @@ def _v1_to_v2(v1Pdu, origV2Pdu, snmpTrapCommunity):
         if pduType in rfc3411.RESPONSE_CLASS_PDUS:
             # 4.1.2.2.1&2
             if errorStatus == 2:  # noSuchName
-                if origV2Pdu.tagSet == v2c.GetNextRequestPDU.tagSet:
+                if (
+                    origV2Pdu is not None
+                    and origV2Pdu.tagSet == v2c.GetNextRequestPDU.tagSet
+                ):
                     v2VarBinds = [(o, rfc1905.endOfMibView) for o, v in v2VarBinds]
                 else:
                     v2VarBinds = [(o, rfc1905.noSuchObject) for o, v in v2VarBinds]

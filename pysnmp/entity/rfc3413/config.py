@@ -12,6 +12,17 @@ from pysnmp.error import PySnmpError
 from pysnmp.smi.error import NoSuchInstanceError, SmiError
 
 
+def _require_active(mibBuilder, mibName, statusName, tblIdx, what):
+    """Only rows that are active are configuration."""
+    (statusColumn,) = mibBuilder.import_symbols(mibName, statusName)
+    try:
+        status = statusColumn.getNode(statusColumn.name + tblIdx).syntax
+    except NoSuchInstanceError:
+        raise SmiError("%s not configured at LCD" % what)
+    if not status.hasValue() or status != 1:
+        raise SmiError("%s not active at LCD" % what)
+
+
 def get_target_address(snmpEngine: SnmpEngine, snmpTargetAddrName):
     """Return transport endpoint information for a given target."""
     mibBuilder = snmpEngine.get_mib_builder()
@@ -45,9 +56,19 @@ def get_target_address(snmpEngine: SnmpEngine, snmpTargetAddrName):
             "snmpTargetAddrRetryCount",
             "snmpTargetAddrParams",
         )
-        (snmpSourceAddrTAddress,) = mibBuilder.import_symbols("PYSNMP-SOURCE-MIB", "snmpSourceAddrTAddress")  # type: ignore
+        (snmpSourceAddrTAddress,) = mibBuilder.import_symbols(
+            "PYSNMP-SOURCE-MIB", "snmpSourceAddrTAddress"
+        )  # type: ignore
 
         tblIdx = snmpTargetAddrEntry.getInstIdFromIndices(snmpTargetAddrName)
+
+        _require_active(
+            mibBuilder,
+            "SNMP-TARGET-MIB",
+            "snmpTargetAddrRowStatus",
+            tblIdx,
+            "Target %s" % snmpTargetAddrName,
+        )
 
         try:
             snmpTargetAddrTDomain = snmpTargetAddrTDomain.getNode(
@@ -79,9 +100,7 @@ def get_target_address(snmpEngine: SnmpEngine, snmpTargetAddrName):
             snmpTargetAddrTDomain[: len(config.SNMP_UDP_DOMAIN)]
             == config.SNMP_UDP_DOMAIN
         ):
-            (
-                SnmpUDPAddress,
-            ) = snmpEngine.get_mib_builder().import_symbols(  # type: ignore
+            (SnmpUDPAddress,) = snmpEngine.get_mib_builder().import_symbols(  # type: ignore
                 "SNMPv2-TM", "SnmpUDPAddress"
             )
             addr = transport.ADDRESS_TYPE(  # type: ignore
@@ -91,17 +110,25 @@ def get_target_address(snmpEngine: SnmpEngine, snmpTargetAddrName):
             snmpTargetAddrTDomain[: len(config.SNMP_UDP6_DOMAIN)]
             == config.SNMP_UDP6_DOMAIN
         ):
-            (TransportAddressIPv6, TransportAddressIPv6z) = snmpEngine.get_mib_builder().import_symbols(  # type: ignore
-                "TRANSPORT-ADDRESS-MIB", "TransportAddressIPv6", "TransportAddressIPv6z"
+            (TransportAddressIPv6, TransportAddressIPv6z) = (
+                snmpEngine.get_mib_builder().import_symbols(  # type: ignore
+                    "TRANSPORT-ADDRESS-MIB",
+                    "TransportAddressIPv6",
+                    "TransportAddressIPv6z",
+                )
             )
             if len(snmpTargetAddrTAddress) == TransportAddressIPv6.fixed_length:
                 addr = transport.ADDRESS_TYPE(  # type: ignore
                     TransportAddressIPv6(snmpTargetAddrTAddress)
-                    ).set_local_address(TransportAddressIPv6(snmpSourceAddrTAddress))
-            else: # len(snmpTargetAddrTAddress) == TransportAddressIPv6z.fixed_length
+                ).set_local_address(TransportAddressIPv6(snmpSourceAddrTAddress))
+            else:  # len(snmpTargetAddrTAddress) == TransportAddressIPv6z.fixed_length
                 addr = transport.ADDRESS_TYPE(  # type: ignore
                     TransportAddressIPv6z(snmpTargetAddrTAddress)
-                    ).set_local_address(TransportAddressIPv6z(snmpSourceAddrTAddress))
+                ).set_local_address(TransportAddressIPv6z(snmpSourceAddrTAddress))
+        else:
+            raise SmiError(
+                "Target %s has an unsupported transport domain" % snmpTargetAddrName
+            )
 
         nameToTargetMap[snmpTargetAddrName] = (
             snmpTargetAddrTDomain,
@@ -149,6 +176,14 @@ def get_target_parameters(snmpEngine: SnmpEngine, paramsName):
         )
 
         tblIdx = snmpTargetParamsEntry.getInstIdFromIndices(paramsName)
+
+        _require_active(
+            mibBuilder,
+            "SNMP-TARGET-MIB",
+            "snmpTargetParamsRowStatus",
+            tblIdx,
+            "Parameters %s" % paramsName,
+        )
 
         try:
             snmpTargetParamsMPModel = snmpTargetParamsMPModel.getNode(
@@ -233,6 +268,14 @@ def get_notification_info(snmpEngine: SnmpEngine, notificationTarget):
 
         tblIdx = snmpNotifyEntry.getInstIdFromIndices(notificationTarget)
 
+        _require_active(
+            mibBuilder,
+            "SNMP-NOTIFICATION-MIB",
+            "snmpNotifyRowStatus",
+            tblIdx,
+            "Target %s" % notificationTarget,
+        )
+
         try:
             snmpNotifyTag = snmpNotifyTag.getNode(snmpNotifyTag.name + tblIdx).syntax
             snmpNotifyType = snmpNotifyType.getNode(snmpNotifyType.name + tblIdx).syntax
@@ -289,6 +332,10 @@ def get_target_names(snmpEngine: SnmpEngine, tag):
             _snmpTargetAddrName = snmpTargetAddrName.getNode(
                 snmpTargetAddrName.name + idx
             ).syntax
+
+            # a row that is not complete names no target
+            if not mibNode.syntax.hasValue() or not _snmpTargetAddrName.hasValue():
+                continue
 
             for _tag in mibNode.syntax.asOctets().split():
                 _tag = SnmpTagValue(_tag)
