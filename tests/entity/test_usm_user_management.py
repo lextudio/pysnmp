@@ -753,3 +753,27 @@ class TestRowsForOtherEngines:
         node.syntax = node.syntax.clone(localkey.hash_passphrase("second-key", sha1))
         assert self.lookup(Agent) is None
         assert self.clone(Agent) not in (None, row)
+
+
+def test_request_that_names_the_user_row_itself():
+    from pysnmp.smi.error import MibOperationError
+
+    snmp_engine = engine.SnmpEngine()
+    config.add_v3_user(snmp_engine, "victim")
+    (entry,) = snmp_engine.get_mib_builder().import_symbols(
+        "SNMP-USER-BASED-SM-MIB", "usmUserEntry"
+    )
+    controller = snmp_engine.message_dispatcher.mib_instrum_controller
+    over_snmp = {"snmpEngine": snmp_engine, "acFun": lambda *args, **kwargs: None}
+
+    # the var-bind that is in order is cleaned up, whatever the other is
+    with pytest.raises(MibOperationError):
+        controller.write_variables(
+            (
+                (1, 3, 6, 1, 2, 1, 1, 4, 0),
+                rfc1902.OctetString(b"x"),
+            ),
+            (entry.name, rfc1902.Integer32(1)),
+            **over_snmp,
+        )
+    snmp_engine.close_dispatcher()

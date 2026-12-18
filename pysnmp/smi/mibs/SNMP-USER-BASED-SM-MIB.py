@@ -290,7 +290,8 @@ class _UsmUserRow(MibTableRow):
 
     def _splitName(self, name):
         size = len(self.name)
-        return name[size], name[size + 1 :]
+        # the name of the row itself has neither
+        return name[size] if len(name) > size else None, name[size + 1 :]
 
     def _getTemplate(self, pointer, instId, **context):
         """Return the columns to copy from the user *pointer* points to."""

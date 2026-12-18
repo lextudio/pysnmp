@@ -137,12 +137,10 @@ class SnmpV1SecurityModel(base.AbstractSecurityModel):
                 instId = nextMibNode.name[len(snmpCommunityName.name) :]
 
                 # only active rows take part in authentication
-                if (
-                    snmpCommunityStatus.getNode(
-                        snmpCommunityStatus.name + instId
-                    ).syntax
-                    != 1
-                ):
+                status = snmpCommunityStatus.getNode(
+                    snmpCommunityStatus.name + instId
+                ).syntax
+                if not status.hasValue() or status != 1:
                     continue
 
                 _securityName = snmpCommunitySecurityName.getNode(
@@ -221,32 +219,46 @@ class SnmpV1SecurityModel(base.AbstractSecurityModel):
                     snmpTargetAddrTAddress.name + instId
                 ).syntax
 
+                # A row that is not complete, or whose address is not one
+                # of its domain, stands for no address
+                if (
+                    not targetAddrTDomain.hasValue()
+                    or not targetAddrTAddress.hasValue()
+                ):
+                    continue
+
                 targetAddrTDomain = tuple(targetAddrTDomain)
 
-                if targetAddrTDomain[: len(udp.SNMP_UDP_DOMAIN)] == udp.SNMP_UDP_DOMAIN:
-                    (SnmpUDPAddress,) = snmpEngine.get_mib_builder().import_symbols(
-                        "SNMPv2-TM", "SnmpUDPAddress"
-                    )
-                    targetAddrTAddress = tuple(SnmpUDPAddress(targetAddrTAddress))
-                elif (
-                    targetAddrTDomain[: len(udp6.SNMP_UDP6_DOMAIN)]
-                    == udp6.SNMP_UDP6_DOMAIN
-                ):
-                    (TransportAddressIPv6, TransportAddressIPv6z) = (
-                        snmpEngine.get_mib_builder().import_symbols(
-                            "TRANSPORT-ADDRESS-MIB",
-                            "TransportAddressIPv6",
-                            "TransportAddressIPv6z",
+                try:
+                    if (
+                        targetAddrTDomain[: len(udp.SNMP_UDP_DOMAIN)]
+                        == udp.SNMP_UDP_DOMAIN
+                    ):
+                        (SnmpUDPAddress,) = snmpEngine.get_mib_builder().import_symbols(
+                            "SNMPv2-TM", "SnmpUDPAddress"
                         )
-                    )
-                    if len(targetAddrTAddress) == TransportAddressIPv6.fixed_length:
-                        targetAddrTAddress = tuple(
-                            TransportAddressIPv6(targetAddrTAddress)
+                        targetAddrTAddress = tuple(SnmpUDPAddress(targetAddrTAddress))
+                    elif (
+                        targetAddrTDomain[: len(udp6.SNMP_UDP6_DOMAIN)]
+                        == udp6.SNMP_UDP6_DOMAIN
+                    ):
+                        (TransportAddressIPv6, TransportAddressIPv6z) = (
+                            snmpEngine.get_mib_builder().import_symbols(
+                                "TRANSPORT-ADDRESS-MIB",
+                                "TransportAddressIPv6",
+                                "TransportAddressIPv6z",
+                            )
                         )
-                    else:
-                        targetAddrTAddress = tuple(
-                            TransportAddressIPv6z(targetAddrTAddress)
-                        )
+                        if len(targetAddrTAddress) == TransportAddressIPv6.fixed_length:
+                            targetAddrTAddress = tuple(
+                                TransportAddressIPv6(targetAddrTAddress)
+                            )
+                        else:
+                            targetAddrTAddress = tuple(
+                                TransportAddressIPv6z(targetAddrTAddress)
+                            )
+                except (PyAsn1Error, ValueError):
+                    continue
                 targetAddr = targetAddrTDomain, targetAddrTAddress
                 targetAddrTagList = snmpTargetAddrTagList.getNode(
                     snmpTargetAddrTagList.name + instId
@@ -377,12 +389,10 @@ class SnmpV1SecurityModel(base.AbstractSecurityModel):
                 instId = nextMibNode.name[len(snmpCommunityName.name) :]
 
                 # only active rows take part in authentication
-                if (
-                    snmpCommunityStatus.getNode(
-                        snmpCommunityStatus.name + instId
-                    ).syntax
-                    != 1
-                ):
+                status = snmpCommunityStatus.getNode(
+                    snmpCommunityStatus.name + instId
+                ).syntax
+                if not status.hasValue() or status != 1:
                     continue
 
                 securityName = snmpCommunitySecurityName.getNode(

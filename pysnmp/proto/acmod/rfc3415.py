@@ -408,11 +408,12 @@ class Vacm:
                 instId = nextMibNode.name[len(vacmGroupName.name) :]
 
                 # only active rows take part in access control
+                status = vacmSecurityToGroupStatus.getNode(
+                    vacmSecurityToGroupStatus.name + instId
+                ).syntax
                 if (
-                    vacmSecurityToGroupStatus.getNode(
-                        vacmSecurityToGroupStatus.name + instId
-                    ).syntax
-                    != 1
+                    not status.hasValue()
+                    or status != 1
                     or not nextMibNode.syntax.hasValue()
                 ):
                     continue
@@ -471,7 +472,8 @@ class Vacm:
                 except NoSuchInstanceError:
                     break
 
-                if nextMibNode.syntax != 1:  # active row
+                # only active rows take part in access control
+                if not nextMibNode.syntax.hasValue() or nextMibNode.syntax != 1:
                     continue
 
                 instId = nextMibNode.name[len(vacmAccessStatus.name) :]
@@ -557,12 +559,10 @@ class Vacm:
                 instId = nextMibNode.name[len(vacmViewTreeFamilyViewName.name) :]
 
                 # only active rows take part in access control
-                if (
-                    vacmViewTreeFamilyStatus.getNode(
-                        vacmViewTreeFamilyStatus.name + instId
-                    ).syntax
-                    != 1
-                ):
+                status = vacmViewTreeFamilyStatus.getNode(
+                    vacmViewTreeFamilyStatus.name + instId
+                ).syntax
+                if not status.hasValue() or status != 1:
                     continue
 
                 if nextMibNode.syntax not in self._viewTreeMap:

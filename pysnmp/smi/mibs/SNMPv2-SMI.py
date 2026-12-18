@@ -14,7 +14,7 @@ import sys
 import traceback
 
 from pyasn1.error import PyAsn1Error
-from pyasn1.type import namedtype, univ
+from pyasn1.type import base, namedtype, univ
 
 from pysnmp import cache, debug
 from pysnmp.proto import rfc1902
@@ -783,7 +783,7 @@ class MibScalarInstance(MibTree):
             else:
                 return self.syntax.clone(value)
 
-        except PyAsn1Error:
+        except (PyAsn1Error, OverflowError, TypeError, ValueError):
             exc_t, exc_v, exc_tb = sys.exc_info()
             debug.logger & debug.FLAG_INS and debug.logger(
                 "setValue: {}={!r} failed with traceback {}".format(
@@ -886,11 +886,26 @@ class MibScalarInstance(MibTree):
     # Write operation: two-phase commit
 
     # noinspection PyAttributeOutsideInit
+    def _checkType(self, varBind, **context):
+        """Refuse a value of another type that a request brings.
+
+        A value would otherwise be converted, so that an integer could be
+        written to a string. The application may pass whatever converts.
+        """
+        name, val = varBind
+        if (
+            context.get("acFun")
+            and isinstance(val, base.SimpleAsn1Type)
+            and val.tagSet != self.syntax.tagSet
+        ):
+            raise error.WrongTypeError(name=name, idx=context.get("idx"))
+
     def writeTest(self, varBind, **context):
         name, val = varBind
 
         # Make sure write's allowed
         if name == self.name:
+            self._checkType(varBind, **context)
             try:
                 self.__newSyntax = self.setValue(val, name, **context)
 
@@ -941,6 +956,7 @@ class MibScalarInstance(MibTree):
         name, val = varBind
 
         if name == self.name:
+            self._checkType(varBind, **context)
             try:
                 self.__newSyntax = self.setValue(val, name, **context)
 
@@ -1439,9 +1455,21 @@ class MibTableRow(MibTree):
         indices = []
         for impliedFlag, modName, symName in self.indexNames:
             (mibObj,) = mibBuilder.import_symbols(modName, symName)
-            syntax, instId = self.setFromName(
-                mibObj.syntax, instId, impliedFlag, indices
-            )
+            try:
+                syntax, instId = self.setFromName(
+                    mibObj.syntax, instId, impliedFlag, indices
+                )
+            except (
+                PyAsn1Error,
+                IndexError,
+                OverflowError,
+                TypeError,
+                ValueError,
+            ):
+                # no row can have an instance that does not fit the INDEX
+                raise error.NoCreationError(
+                    name=excludeName + nameSuffix, idx=context.get("idx")
+                )
             indexVals[mibObj.name] = syntax
             indices.append(syntax)
 
@@ -1536,6 +1564,10 @@ class MibTableRow(MibTree):
 
     def writeCleanup(self, varBind, **context):
         self.branchVersionId += 1
+        # What has been built from a table follows the version of one or
+        # another of its columns, and has to see a change of any of them
+        for column in self._vars.values():
+            column.branchVersionId += 1
         self.__rowActions.pop(varBind[0][len(self.name) + 1 :], None)
         self.__delegate("Cleanup", varBind, **context)
 

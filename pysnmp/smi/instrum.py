@@ -250,8 +250,15 @@ class MibInstrumController(AbstractMibInstrumController):
                     # on subscription
                     rval = mgmtFun((tuple(name), val), **context)
 
-                except error.SmiError:
+                except Exception:
                     exc_t, exc_v, exc_tb = sys.exc_info()
+                    if not isinstance(exc_v, error.SmiError):
+                        # Whatever a managed object fails with, the request
+                        # is answered and the other objects are told to
+                        # clean up or to undo
+                        cause = exc_v
+                        exc_v = error.GenError(name=name, idx=idx, msg=repr(cause))
+                        exc_v.__cause__ = cause
                     debug.logger & debug.FLAG_INS and debug.logger(
                         "flipFlopFsm: fun {} exception {} for {}={!r} with traceback: {}".format(
                             mgmtFun,

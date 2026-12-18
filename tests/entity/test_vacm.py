@@ -413,6 +413,158 @@ def test_inactive_community_row_does_not_authenticate():
         model._com2sec(snmpEngine, community, ("127.0.0.1", 1))
 
 
+def _write(snmpEngine, mib, column_name, entry_name, indices, value):
+    """Write one column of a row, as a SET request does."""
+    mb = snmpEngine.get_mib_builder()
+    entry, column = mb.import_symbols(mib, entry_name, column_name)
+    snmpEngine.message_dispatcher.mib_instrum_controller.write_variables(
+        (column.name + entry.getInstIdFromIndices(*indices), value),
+        snmpEngine=snmpEngine,
+    )
+
+
+def test_changed_access_row_applies_at_once():
+    from pysnmp.proto import error
+
+    snmpEngine = _engine_with_access_rows([(3, 1, "v-noauth")], models=(3,))
+    _check(snmpEngine, 3, 1)
+
+    _write(
+        snmpEngine,
+        "SNMP-VIEW-BASED-ACM-MIB",
+        "vacmAccessReadViewName",
+        "vacmAccessEntry",
+        ("g", b"", 3, 1),
+        b"",
+    )
+    with pytest.raises(error.StatusInformation):
+        _check(snmpEngine, 3, 1)
+
+
+def test_changed_view_row_applies_at_once():
+    from pysnmp.proto import error
+
+    snmpEngine = _engine_with_access_rows([(3, 1, "v-noauth")], models=(3,))
+    _check(snmpEngine, 3, 1)
+
+    _write(
+        snmpEngine,
+        "SNMP-VIEW-BASED-ACM-MIB",
+        "vacmViewTreeFamilyType",
+        "vacmViewTreeFamilyEntry",
+        ("v-noauth", (1, 3, 6, 1, 2, 1)),
+        2,  # excluded
+    )
+    with pytest.raises(error.StatusInformation):
+        _check(snmpEngine, 3, 1)
+
+
+def test_changed_community_row_applies_at_once():
+    from pysnmp.proto.secmod.rfc2576 import SnmpV2cSecurityModel
+
+    snmpEngine = engine.SnmpEngine()
+    config.add_v1_system(snmpEngine, "idx", "public")
+    model = SnmpV2cSecurityModel()
+    community = rfc1902.OctetString("public")
+
+    assert model._com2sec(snmpEngine, community, ("127.0.0.1", 1))[0] == b"idx"
+
+    _write(
+        snmpEngine,
+        "SNMP-COMMUNITY-MIB",
+        "snmpCommunitySecurityName",
+        "snmpCommunityEntry",
+        ("idx",),
+        b"other",
+    )
+    assert model._com2sec(snmpEngine, community, ("127.0.0.1", 1))[0] == b"other"
+
+
+@pytest.mark.parametrize(
+    "column_name, entry_name, indices, value",
+    [
+        ("vacmGroupName", "vacmSecurityToGroupEntry", (3, "new"), b"g"),
+        ("vacmAccessReadViewName", "vacmAccessEntry", ("new", b"", 3, 1), b"v"),
+        (
+            "vacmViewTreeFamilyType",
+            "vacmViewTreeFamilyEntry",
+            ("new", (1, 3, 6)),
+            1,
+        ),
+    ],
+)
+def test_row_without_a_status_is_ignored(column_name, entry_name, indices, value):
+    snmpEngine = _engine_with_access_rows([(3, 1, "v-noauth")], models=(3,))
+
+    # the application, unlike a SET request, may leave a row without a status
+    _write(
+        snmpEngine, "SNMP-VIEW-BASED-ACM-MIB", column_name, entry_name, indices, value
+    )
+
+    _check(snmpEngine, 3, 1)
+
+
+def test_community_row_without_a_status_is_ignored():
+    from pysnmp.proto.secmod.rfc2576 import SnmpV2cSecurityModel
+
+    snmpEngine = engine.SnmpEngine()
+    config.add_v1_system(snmpEngine, "idx", "public")
+    _write(
+        snmpEngine,
+        "SNMP-COMMUNITY-MIB",
+        "snmpCommunityName",
+        "snmpCommunityEntry",
+        ("new",),
+        b"other",
+    )
+    model = SnmpV2cSecurityModel()
+
+    assert model._com2sec(snmpEngine, rfc1902.OctetString("public"), ("127.0.0.1", 1))
+    with pytest.raises(error.StatusInformation):
+        model._com2sec(snmpEngine, rfc1902.OctetString("other"), ("127.0.0.1", 1))
+
+
+@pytest.mark.parametrize(
+    "columns",
+    [
+        # a row that waits for its address
+        {},
+        # an address that is none of its domain
+        {
+            "snmpTargetAddrTDomain": (1, 3, 6, 1, 6, 1, 1),
+            "snmpTargetAddrTAddress": b"abc",
+        },
+    ],
+)
+def test_target_address_row_that_is_no_address_is_ignored(columns):
+    from pysnmp.proto.secmod.rfc2576 import SnmpV2cSecurityModel
+
+    snmpEngine = engine.SnmpEngine()
+    config.add_v1_system(snmpEngine, "idx", "public")
+    _write(
+        snmpEngine,
+        "SNMP-TARGET-MIB",
+        "snmpTargetAddrRowStatus",
+        "snmpTargetAddrEntry",
+        ("new",),
+        5,  # createAndWait
+    )
+    for column_name, value in columns.items():
+        _write(
+            snmpEngine,
+            "SNMP-TARGET-MIB",
+            column_name,
+            "snmpTargetAddrEntry",
+            ("new",),
+            value,
+        )
+    model = SnmpV2cSecurityModel()
+
+    assert model._com2sec(
+        snmpEngine, rfc1902.OctetString("public"), (udp.DOMAIN_NAME, ("127.0.0.1", 1))
+    )
+
+
 # ---------------------------------------------------------------------------
 # View families with wildcards
 # ---------------------------------------------------------------------------
