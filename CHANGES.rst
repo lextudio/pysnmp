@@ -1,4 +1,27 @@
-.. current-version: 7.1.37 (managed by bump2version)
+.. current-version: 7.1.38 (managed by bump2version)
+
+Revision 7.1.38, released on Dec 18, 2026
+-----------------------------------------
+
+- Fixed security issues in SNMPv3: USM passphrases and keys could be read
+  over SNMP, replayed or unauthenticated messages changed engine state, and
+  disabled or deleted users and their keys for other engines stayed usable.
+- Fixed views not being applied to the instances GETNEXT and GETBULK return
+  and to notifications, and access changes made over SNMP applying late.
+- Fixed memory and connection exhaustion over TCP: messages are limited to
+  65535 octets, and one peer no longer blocks the others.
+- Fixed malformed or ill-fitting messages, responses and SET requests
+  raising errors or leaving requests waiting. A SET that fails is undone
+  completely, and a value of the wrong type is refused with wrongType.
+- Fixed managers accepting responses that do not answer the request, and
+  keeping a wrong engine ID. Walks end with an error when OIDs do not
+  increase, unless ignoreNonIncreasingOid is set.
+- Fixed user management over SNMP: key changes take effect, and users
+  created from a template are usable.
+- Stopped loading MIB modules from a pysnmp_mibs directory in the working
+  directory by default, and keeping engine boots in the temporary directory
+  (now the user data directory, or PYSNMP_PERSISTENT_DIR).
+- Stopped showing passphrases and keys in debug output.
 
 Revision 7.1.37, released on Dec 15, 2026
 -----------------------------------------
