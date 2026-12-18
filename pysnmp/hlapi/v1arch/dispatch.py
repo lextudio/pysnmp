@@ -8,7 +8,7 @@ import warnings
 from time import time
 from typing import Any
 
-from pyasn1.codec.ber import decoder, encoder
+from pyasn1.codec.ber import encoder
 from pyasn1.error import PyAsn1Error
 from pysnmp import debug
 from pysnmp.carrier.base import AbstractTransportDispatcher
@@ -147,7 +147,9 @@ class AbstractSnmpDispatcher:
 
         while wholeMsg:
             try:
-                rspMsg, wholeMsg = decoder.decode(wholeMsg, asn1Spec=pMod.Message())
+                rspMsg, wholeMsg = verdec.decode_message(
+                    wholeMsg, asn1Spec=pMod.Message()
+                )
                 rspPdu = pMod.apiMessage.get_pdu(rspMsg)
                 communityName = pMod.apiMessage.get_community(rspMsg)
 

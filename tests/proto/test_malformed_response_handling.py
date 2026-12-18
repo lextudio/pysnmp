@@ -194,3 +194,31 @@ def test_counter64_in_v1_does_not_raise():
         ("127.0.0.1", 161),
         msg,
     )
+
+
+# ---------------------------------------------------------------------------
+# A value whose length does not fit a machine integer
+# ---------------------------------------------------------------------------
+
+
+def test_oversized_length_increments_asn_parse_errs():
+    """
+    A message with a value whose length takes eight octets must be discarded
+    as a parse error. No unhandled exception should propagate.
+    """
+    snmpEngine = engine.SnmpEngine()
+    before = _count_asn_parse_errs(snmpEngine)
+
+    # SNMPv2c GET "public" with the length of the request-id set to 2**63 or so
+    msg = bytes.fromhex(
+        "302902010004067075626c6963a11c0288ebeaf74d020100020100"
+        "300e300c06082b060102010101000500"
+    )
+    snmpEngine.message_dispatcher.receive_message(
+        snmpEngine,
+        (1, 3, 6, 1, 6, 1, 1),  # snmpUDPDomain
+        ("127.0.0.1", 161),
+        msg,
+    )
+
+    assert _count_asn_parse_errs(snmpEngine) == before + 1
