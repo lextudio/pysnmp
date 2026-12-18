@@ -160,3 +160,31 @@ async def test_inform_still_works_through_engine_discovery():
     finally:
         sender.close_dispatcher()
         receiver.close_dispatcher()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "pdu_class", [v2c.SNMPv2TrapPDU, v2c.InformRequestPDU], ids=["trap", "inform"]
+)
+@pytest.mark.parametrize("local_engine", [False, True], ids=["foreign", "local"])
+async def test_unknown_user_notification_is_not_delivered(pdu_class, local_engine):
+    """Only a Report may name a user that is not known for its engine."""
+    port = _free_port()
+    delivered = []
+    receiver = await _receiver(port, delivered)
+    try:
+        engine_id = FOREIGN_ENGINE_ID
+        if local_engine:
+            (engine_id_object,) = receiver.get_mib_builder().import_symbols(
+                "__SNMP-FRAMEWORK-MIB", "snmpEngineID"
+            )
+            engine_id = engine_id_object.syntax.asOctets()
+
+        packet = _packet(_notification(pdu_class), b"nobody", 0, engine_id)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.sendto(packet, ("127.0.0.1", port))
+        await asyncio.sleep(0.3)
+
+        assert not delivered
+    finally:
+        receiver.close_dispatcher()

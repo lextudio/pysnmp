@@ -1217,6 +1217,9 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
             )
         )
 
+        # the user is not known for that engine, so only a Report may pass
+        reportOnly = False
+
         if msgUserName:
             # 3.2.4
             try:
@@ -1261,22 +1264,34 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
                     )
                 )
 
-                (usmStatsUnknownUserNames,) = mibBuilder.import_symbols(  # type: ignore
-                    "__SNMP-USER-BASED-SM-MIB", "usmStatsUnknownUserNames"
-                )
-                usmStatsUnknownUserNames.syntax += 1
+                # Another engine may answer with a Report that names the user
+                # of the request, for instance to say that it is not the engine
+                # the request was meant for. This engine then has no such user
+                # for it, and needs none: such a Report carries no keys.
+                if securityLevel == 1 and msgAuthoritativeEngineId != snmpEngineID:
+                    reportOnly = True
+                    usmUserName = usmUserSecurityName = b""
+                    usmUserAuthProtocol = noauth.NoAuth.SERVICE_ID
+                    usmUserPrivProtocol = nopriv.NoPriv.SERVICE_ID
+                    usmUserAuthKeyLocalized = usmUserPrivKeyLocalized = None
 
-                raise error.StatusInformation(
-                    errorIndication=errind.unknownSecurityName,
-                    oid=usmStatsUnknownUserNames.name,
-                    val=usmStatsUnknownUserNames.syntax,
-                    securityStateReference=securityStateReference,
-                    securityLevel=securityLevel,
-                    contextEngineId=contextEngineId,
-                    contextName=contextName,
-                    msgUserName=msgUserName,
-                    maxSizeResponseScopedPDU=maxSizeResponseScopedPDU,
-                )
+                else:
+                    (usmStatsUnknownUserNames,) = mibBuilder.import_symbols(  # type: ignore
+                        "__SNMP-USER-BASED-SM-MIB", "usmStatsUnknownUserNames"
+                    )
+                    usmStatsUnknownUserNames.syntax += 1
+
+                    raise error.StatusInformation(
+                        errorIndication=errind.unknownSecurityName,
+                        oid=usmStatsUnknownUserNames.name,
+                        val=usmStatsUnknownUserNames.syntax,
+                        securityStateReference=securityStateReference,
+                        securityLevel=securityLevel,
+                        contextEngineId=contextEngineId,
+                        contextName=contextName,
+                        msgUserName=msgUserName,
+                        maxSizeResponseScopedPDU=maxSizeResponseScopedPDU,
+                    )
 
             except PyAsn1Error:
                 debug.logger & debug.FLAG_SM and debug.logger(
@@ -1688,11 +1703,11 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
             )
 
         # Engine discovery never carries notifications, so do not let one
-        # reach the application without a user
-        if (
-            not msgUserName
-            and scopedPDU["data"].getComponent().tagSet
-            in rfc3411.NOTIFICATION_CLASS_PDUS
+        # reach the application without a user; and without the user it
+        # names, a message can only be a Report
+        pduType = scopedPDU["data"].getComponent().tagSet
+        if (not msgUserName and pduType in rfc3411.NOTIFICATION_CLASS_PDUS) or (
+            reportOnly and pduType not in rfc3411.INTERNAL_CLASS_PDUS
         ):
             (usmStatsUnknownUserNames,) = mibBuilder.import_symbols(  # type: ignore
                 "__SNMP-USER-BASED-SM-MIB", "usmStatsUnknownUserNames"

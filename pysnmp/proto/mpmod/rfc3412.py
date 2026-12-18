@@ -830,22 +830,30 @@ class SnmpV3MessageProcessingModel(AbstractMessageProcessingModel):
                 )
 
             # Learn the peer engine ID only from a Report answering our own
-            # request, so that unsolicited ones cannot plant a bogus value
+            # request, so that unsolicited ones cannot plant a bogus value.
+            # A later such Report replaces what an earlier one said: a forged
+            # one may come first, and then the peer's own Reports are the
+            # only way to learn better.
             k = (transportDomain, transportAddress)
-            if pduType in rfc3411.INTERNAL_CLASS_PDUS and k not in self.__engineIdCache:
-                self.__engineIdCache[k] = {
-                    "securityEngineId": securityEngineId,
-                    "contextEngineId": contextEngineId,
-                    "contextName": contextName,
-                }
+            peerSnmpEngineData = {
+                "securityEngineId": securityEngineId,
+                "contextEngineId": contextEngineId,
+                "contextName": contextName,
+            }
+            if (
+                pduType in rfc3411.INTERNAL_CLASS_PDUS
+                and self.__engineIdCache.get(k) != peerSnmpEngineData
+            ):
+                if k not in self.__engineIdCache:
+                    expireAt = int(
+                        self.__expirationTimer
+                        + 300 / snmpEngine.transport_dispatcher.get_timer_resolution()
+                    )
+                    if expireAt not in self.__engineIdCacheExpQueue:
+                        self.__engineIdCacheExpQueue[expireAt] = []
+                    self.__engineIdCacheExpQueue[expireAt].append(k)
 
-                expireAt = int(
-                    self.__expirationTimer
-                    + 300 / snmpEngine.transport_dispatcher.get_timer_resolution()
-                )
-                if expireAt not in self.__engineIdCacheExpQueue:
-                    self.__engineIdCacheExpQueue[expireAt] = []
-                self.__engineIdCacheExpQueue[expireAt].append(k)
+                self.__engineIdCache[k] = peerSnmpEngineData
 
                 debug.logger & debug.FLAG_MP and debug.logger(
                     "prepareDataElements: cache securityEngineId {!r} for {!r} {!r}".format(
