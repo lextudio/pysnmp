@@ -742,6 +742,9 @@ async def walk_cmd(
 
     totalRows = totalCalls = 0
 
+    # the OID the next request asks to go beyond
+    lastOid = tuple(initialVars[0])
+
     while True:
         if varBind:
             errorIndication, errorStatus, errorIndex, varBindTable = await next_cmd(
@@ -783,6 +786,13 @@ async def walk_cmd(
                 if foundEnding or foundBeyond:
                     return
 
+                # An agent that does not move on would be walked forever
+                if not ignoreNonIncreasingOid and tuple(name) <= lastOid:
+                    yield (errind.oidNotIncreasing, 0, 0, (varBind,))
+                    return
+
+                lastOid = tuple(name)
+
                 if stopFlag and varBind[1] is not endOfMibView:
                     stopFlag = False
 
@@ -808,6 +818,7 @@ async def walk_cmd(
                 x[0]
                 for x in VB_PROCESSOR.make_varbinds(dispatcher.cache, initialVarBinds)
             ]
+            lastOid = tuple(initialVars[0])
 
         if maxRows and totalRows >= maxRows:
             return
@@ -943,6 +954,9 @@ async def bulk_walk_cmd(
 
     totalRows = totalCalls = 0
 
+    # the OID the next request asks to go beyond
+    lastOid = tuple(initialVars[0])
+
     varBinds: "tuple[ObjectType, ...]" = (varBind,)
 
     while True:
@@ -1015,6 +1029,13 @@ async def bulk_walk_cmd(
                             )
                         return
 
+                    # An agent that does not move on would be walked forever
+                    if not ignoreNonIncreasingOid and tuple(name) <= lastOid:
+                        yield (errind.oidNotIncreasing, 0, 0, varBinds[:col])
+                        return
+
+                    lastOid = tuple(name)
+
                     if stopFlag and varBinds[col][1] is not endOfMibView:
                         stopFlag = False
 
@@ -1038,6 +1059,7 @@ async def bulk_walk_cmd(
             initialVars = [
                 x[0] for x in VB_PROCESSOR.make_varbinds(dispatcher.cache, varBinds)
             ]
+            lastOid = tuple(initialVars[0])
 
         if maxRows and totalRows >= maxRows:
             return
