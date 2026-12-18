@@ -143,7 +143,9 @@ class AbstractSnmpDispatcher:
             "receiveMessage: msgVersion %s, msg decoded" % mpModel
         )
 
-        pMod = api.PROTOCOL_MODULES[mpModel]
+        pMod = api.PROTOCOL_MODULES.get(mpModel)
+        if pMod is None:
+            return  # not a version this dispatcher speaks
 
         while wholeMsg:
             try:

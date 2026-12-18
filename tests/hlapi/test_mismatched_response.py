@@ -43,6 +43,10 @@ class FakeAgent(asyncio.DatagramProtocol):
 
         if self.flaw == "truncated":
             self.transport.sendto(b"\x30\x05\x02\x01\x01\x04\x00", address)
+        elif self.flaw == "unknown-version":
+            data = bytearray(encoder.encode(message))
+            data[data.index(b"\x02\x01\x01") + 2] = 59
+            self.transport.sendto(bytes(data), address)
         else:
             self.transport.sendto(encoder.encode(message), address)
 
@@ -83,7 +87,9 @@ async def _get(get, flaw):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("get", [_get_v3arch, _get_v1arch])
-@pytest.mark.parametrize("flaw", ["community", "version", "request", "truncated"])
+@pytest.mark.parametrize(
+    "flaw", ["community", "version", "request", "truncated", "unknown-version"]
+)
 async def test_mismatched_response_is_ignored(get, flaw):
     error_indication, _, _, var_binds = await _get(get, flaw)
 
