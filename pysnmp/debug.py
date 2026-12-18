@@ -35,6 +35,7 @@ Attributes:
     NullHandler: A logging handler that does nothing.
     logger: A global logger variable.
 """
+
 import logging
 import warnings
 
@@ -192,11 +193,49 @@ def set_logger(value):
     logger = value
 
 
+#: MIB subtrees whose values are passphrases and keys (PYSNMP-USM-MIB)
+SECRET_SUBTREES = [(1, 3, 6, 1, 4, 1, 20408, 3, 1, 1, 1)]
+
+#: What is logged in place of a passphrase or key
+HIDDEN = "<hidden>"
+
+
+def hidden(value):
+    """Return what to log for a passphrase or key: only whether there is one."""
+    return HIDDEN if value else value
+
+
+def scrub(name, value):
+    """Return what to log for the value of the MIB variable *name*.
+
+    Debug output is often shared, so it must not hold passphrases and keys.
+    """
+    try:
+        name = tuple(name)
+    except TypeError:
+        return value
+    for subtree in SECRET_SUBTREES:
+        if name[: len(subtree)] == subtree:
+            return HIDDEN
+    return value
+
+
+def scrub_varbinds(varBinds):
+    """Return what to log for a sequence of (name, value) pairs."""
+    scrubbed = []
+    for varBind in varBinds:
+        try:
+            name, value = varBind
+        except (TypeError, ValueError):
+            scrubbed.append(varBind)
+        else:
+            scrubbed.append((name, scrub(name, value)))
+    return tuple(scrubbed)
+
+
 def hexdump(octets):
     """Return a hexdump of the given octets."""
-    return " ".join(
-        [
-            "{}{:02X}".format(n % 16 == 0 and ("\n%.5d: " % n) or "", x)
-            for n, x in zip(range(len(octets)), octets)
-        ]
-    )
+    return " ".join([
+        "{}{:02X}".format(n % 16 == 0 and ("\n%.5d: " % n) or "", x)
+        for n, x in zip(range(len(octets)), octets)
+    ])

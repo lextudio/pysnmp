@@ -206,7 +206,7 @@ class MibInstrumController(AbstractMibInstrumController):
         """Flip-flop Finite State Machine."""
         self.__index_mib()
         debug.logger and debug.FLAG_INS and debug.logger(
-            f"flipFlopFsm: input var-binds {varBinds!r}"
+            f"flipFlopFsm: input var-binds {debug.scrub_varbinds(varBinds)!r}"
         )
         """Query MIB variables."""
         (mibTree,) = self.__mib_builder.import_symbols("SNMPv2-SMI", "iso")  # type: ignore
@@ -257,7 +257,7 @@ class MibInstrumController(AbstractMibInstrumController):
                             mgmtFun,
                             exc_t,
                             name,
-                            val,
+                            debug.scrub(name, val),
                             traceback.format_exception(exc_t, exc_v, exc_tb),
                         )
                     )
@@ -271,7 +271,7 @@ class MibInstrumController(AbstractMibInstrumController):
                         break
                 else:
                     debug.logger & debug.FLAG_INS and debug.logger(
-                        f"flipFlopFsm: fun {mgmtFun} suceeded for {name}={val!r}"
+                        f"flipFlopFsm: fun {mgmtFun} suceeded for {name}={debug.scrub(name, val)!r}"
                     )
                     if rval is not None:
                         outputVarBinds.append((rval[0], rval[1]))

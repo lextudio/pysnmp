@@ -537,9 +537,9 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
                     usmUserName,
                     usmUserSecurityName,
                     usmUserAuthProtocol,
-                    usmUserAuthKeyLocalized and usmUserAuthKeyLocalized.prettyPrint(),
+                    debug.hidden(usmUserAuthKeyLocalized),
                     usmUserPrivProtocol,
-                    usmUserPrivKeyLocalized and usmUserPrivKeyLocalized.prettyPrint(),
+                    debug.hidden(usmUserPrivKeyLocalized),
                     securityEngineID.prettyPrint(),
                     securityName,
                     securityStateReference,
@@ -635,11 +635,9 @@ class SnmpUSMSecurityModel(AbstractSecurityModel):
                                 usmUserName,
                                 usmUserSecurityName,
                                 usmUserAuthProtocol,
-                                usmUserAuthKeyLocalized
-                                and usmUserAuthKeyLocalized.prettyPrint(),
+                                debug.hidden(usmUserAuthKeyLocalized),
                                 usmUserPrivProtocol,
-                                usmUserPrivKeyLocalized
-                                and usmUserPrivKeyLocalized.prettyPrint(),
+                                debug.hidden(usmUserPrivKeyLocalized),
                                 securityEngineID.prettyPrint(),
                                 securityName,
                             )

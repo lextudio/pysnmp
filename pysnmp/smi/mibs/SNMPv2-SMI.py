@@ -766,7 +766,7 @@ class MibScalarInstance(MibTree):
     # noinspection PyUnusedLocal
     def getValue(self, name, **context):
         debug.logger & debug.FLAG_INS and debug.logger(
-            f"getValue: returning {self.syntax!r} for {self.name}"
+            f"getValue: returning {debug.scrub(self.name, self.syntax)!r} for {self.name}"
         )
         return self.syntax.clone()
 
@@ -787,7 +787,9 @@ class MibScalarInstance(MibTree):
             exc_t, exc_v, exc_tb = sys.exc_info()
             debug.logger & debug.FLAG_INS and debug.logger(
                 "setValue: {}={!r} failed with traceback {}".format(
-                    self.name, value, traceback.format_exception(exc_t, exc_v, exc_tb)
+                    self.name,
+                    debug.scrub(self.name, value),
+                    traceback.format_exception(exc_t, exc_v, exc_tb),
                 )
             )
             if isinstance(
@@ -844,7 +846,7 @@ class MibScalarInstance(MibTree):
         # Return current variable (name, value)
         if name == self.name and self.syntax.isValue:
             debug.logger & debug.FLAG_INS and debug.logger(
-                f"readGet: {self.name}={self.syntax!r}"
+                f"readGet: {self.name}={debug.scrub(self.name, self.syntax)!r}"
             )
             return self.name, self.getValue(name, **context)
         else:
@@ -875,7 +877,7 @@ class MibScalarInstance(MibTree):
         if name == self.name and name > oName and self.syntax.isValue:
             self.__checkNextAccess(name, **context)
             debug.logger & debug.FLAG_INS and debug.logger(
-                f"readGetNext: {self.name}={self.syntax!r}"
+                f"readGetNext: {self.name}={debug.scrub(self.name, self.syntax)!r}"
             )
             return self.readGet(varBind, **context)
         else:
@@ -919,7 +921,7 @@ class MibScalarInstance(MibTree):
     def writeCleanup(self, varBind, **context):
         self.branchVersionId += 1
         name, val = varBind
-        debug.logger & debug.FLAG_INS and debug.logger(f"writeCleanup: {name}={val!r}")
+        debug.logger & debug.FLAG_INS and debug.logger(f"writeCleanup: {name}={debug.scrub(name, val)!r}")
         # Drop previous value
         self.__newSyntax = self.__oldSyntax = None
 
@@ -968,7 +970,7 @@ class MibScalarInstance(MibTree):
         self.branchVersionId += 1
         name, val = varBind
 
-        debug.logger & debug.FLAG_INS and debug.logger(f"createCleanup: {name}={val!r}")
+        debug.logger & debug.FLAG_INS and debug.logger(f"createCleanup: {name}={debug.scrub(name, val)!r}")
 
         if val is not None:
             self.writeCleanup(varBind, **context)
@@ -1061,7 +1063,7 @@ class MibTableColumn(MibScalar):
                 or acFun("write", (name, self.syntax), **context)
             ):
                 debug.logger & debug.FLAG_ACL and debug.logger(
-                    f"createTest: {name}={val!r} {self.maxAccess} at {self.name}"
+                    f"createTest: {name}={debug.scrub(name, val)!r} {self.maxAccess} at {self.name}"
                 )
                 raise error.NoCreationError(name=name, idx=context.get("idx"))
 
@@ -1162,7 +1164,7 @@ class MibTableColumn(MibScalar):
         if name in self.__destroyedInstances:
             self.__destroyedInstances[name].destroyCleanup(varBind, **context)
             debug.logger & debug.FLAG_INS and debug.logger(
-                f"destroyCleanup: {name}={val!r}"
+                f"destroyCleanup: {name}={debug.scrub(name, val)!r}"
             )
             del self.__destroyedInstances[name]
 
@@ -1212,7 +1214,7 @@ class MibTableColumn(MibScalar):
 
         if name in self.__rowOpWanted:
             debug.logger & debug.FLAG_INS and debug.logger(
-                f"{self.__rowOpWanted[name]} flagged by {name}={val!r}, exception {sys.exc_info()[1]}"
+                f"{self.__rowOpWanted[name]} flagged by {name}={debug.scrub(name, val)!r}, exception {sys.exc_info()[1]}"
             )
             raise self.__rowOpWanted[name]
 
@@ -1252,7 +1254,7 @@ class MibTableColumn(MibScalar):
             e = self.__rowOpWanted[name]
             del self.__rowOpWanted[name]
             debug.logger & debug.FLAG_INS and debug.logger(
-                f"{e} dropped by {name}={val!r}"
+                f"{e} dropped by {name}={debug.scrub(name, val)!r}"
             )
             raise e
 
@@ -1265,7 +1267,7 @@ class MibTableColumn(MibScalar):
             e = self.__rowOpWanted[name]
             del self.__rowOpWanted[name]
             debug.logger & debug.FLAG_INS and debug.logger(
-                f"{e} dropped by {name}={val!r}"
+                f"{e} dropped by {name}={debug.scrub(name, val)!r}"
             )
             raise e
 
@@ -1464,7 +1466,7 @@ class MibTableRow(MibTree):
                     name,
                     nameSuffix,
                     name in indexVals and "index " or "",
-                    indexVals.get(name, val),
+                    debug.scrub(name, indexVals.get(name, val)),
                 )
             )
 
