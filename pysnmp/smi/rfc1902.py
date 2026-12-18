@@ -510,7 +510,19 @@ class ObjectIdentity:
                     (rowNode,) = mibViewController.mibBuilder.import_symbols(
                         rowModName, rowSymName
                     )
-                    self.__indices = rowNode.getIndicesFromInstId(suffix)
+                    try:
+                        self.__indices = rowNode.getIndicesFromInstId(suffix)
+                    except (
+                        PyAsn1Error,
+                        SmiError,
+                        IndexError,
+                        OverflowError,
+                        TypeError,
+                        ValueError,
+                    ):
+                        # An instance that does not fit the INDEX of its
+                        # table is still the name an agent gave it
+                        self.__indices = (rfc1902.ObjectName(suffix),)
             else:
                 if suffix:
                     self.__indices = (rfc1902.ObjectName(suffix),)
@@ -1055,6 +1067,17 @@ class ObjectType:
                 rfc1905.NoSuchInstance,
                 rfc1905.EndOfMibView,
             ),
+        ):
+            self.__state |= self.ST_CLEAN
+            return self
+
+        syntax = object_identity.get_mib_node().getSyntax()
+
+        # A value of another type than the MIB says, as an agent may send,
+        # stays what it is: it can not be made a value of the MIB type
+        if (
+            isinstance(self.__args[1], SimpleAsn1Type)
+            and self.__args[1].getTagSet() != syntax.getTagSet()
         ):
             self.__state |= self.ST_CLEAN
             return self
