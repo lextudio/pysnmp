@@ -9,6 +9,7 @@ from time import time
 from typing import Any
 
 from pyasn1.codec.ber import decoder, encoder
+from pyasn1.error import PyAsn1Error
 from pysnmp import debug
 from pysnmp.carrier.base import AbstractTransportDispatcher
 from pysnmp.entity.engine import SnmpEngine
@@ -110,6 +111,8 @@ class AbstractSnmpDispatcher:
             cbCtx=cbCtx,
             timestamp=time() + transportTarget.timeout,
             retries=0,
+            mpModel=authData.mpModel,
+            communityName=pMod.apiMessage.get_community(reqMsg),
         )
 
         self.transport_dispatcher.send_message(
@@ -143,16 +146,31 @@ class AbstractSnmpDispatcher:
         pMod = api.PROTOCOL_MODULES[mpModel]
 
         while wholeMsg:
-            rspMsg, wholeMsg = decoder.decode(wholeMsg, asn1Spec=pMod.Message())
-            rspPdu = pMod.apiMessage.get_pdu(rspMsg)
+            try:
+                rspMsg, wholeMsg = decoder.decode(wholeMsg, asn1Spec=pMod.Message())
+                rspPdu = pMod.apiMessage.get_pdu(rspMsg)
+                communityName = pMod.apiMessage.get_community(rspMsg)
+
+            except PyAsn1Error:
+                return  # the rest of the buffer cannot be told apart
+
+            # Only a response answers a request
+            if rspPdu.tagSet != pMod.GetResponsePDU.tagSet:
+                continue
 
             requestId = pMod.apiPDU.get_request_id(rspPdu)
 
-            try:
-                stateInfo = self._pendingReqs.pop(requestId)
+            stateInfo = self._pendingReqs.get(requestId)
 
-            except KeyError:
+            # The request stays pending for the answer of its agent
+            if (
+                stateInfo is None
+                or stateInfo["mpModel"] != mpModel
+                or stateInfo["communityName"] != communityName
+            ):
                 continue
+
+            del self._pendingReqs[requestId]
 
             self.transport_dispatcher.job_finished(id(self))
 
