@@ -14,7 +14,7 @@ from typing import Any
 import warnings
 from errno import ENOENT
 from importlib.machinery import BYTECODE_SUFFIXES, SOURCE_SUFFIXES
-from importlib.util import MAGIC_NUMBER as PY_MAGIC_NUMBER
+from importlib.util import MAGIC_NUMBER as PY_MAGIC_NUMBER, find_spec
 
 from pysnmp import debug, version as pysnmp_version
 from pysnmp.smi import error
@@ -294,7 +294,15 @@ class MibBuilder:
                     sources.append(ZipMibSource(m))
         if not sources and self.DEFAULT_MISC_MIBS:
             for m in self.DEFAULT_MISC_MIBS.split(os.pathsep):
-                sources.append(ZipMibSource(m))
+                # Nobody asked for this one, so it has to be a package that
+                # Python can import: a directory of that name in the current
+                # directory is not a place to run code from.
+                try:
+                    found = find_spec(m) is not None
+                except (ImportError, ValueError):
+                    found = False
+                if found:
+                    sources.append(ZipMibSource(m))
         for m in self.DEFAULT_CORE_MIBS.split(os.pathsep):
             sources.insert(0, ZipMibSource(m))
         self.mibSymbols = {}

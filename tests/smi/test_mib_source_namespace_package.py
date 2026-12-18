@@ -17,6 +17,7 @@ import tempfile
 import pytest
 
 from pysnmp.smi import builder
+from pysnmp.smi.error import MibNotFoundError
 
 
 def test_namespace_package_pysnmp_mibs_dir_does_not_crash(tmp_path, monkeypatch):
@@ -68,3 +69,41 @@ def test_normal_package_pysnmp_mibs_still_works(tmp_path, monkeypatch):
     b = builder.MibBuilder()
     (sysDescr,) = b.import_symbols("SNMPv2-MIB", "sysDescr")
     assert sysDescr.name == (1, 3, 6, 1, 2, 1, 1, 1)
+
+
+def test_pysnmp_mibs_dir_in_working_directory_is_not_run(tmp_path, monkeypatch):
+    """
+    A 'pysnmp_mibs' directory that is only in the working directory, and not
+    on sys.path, must not be a place MIB modules are run from.
+    """
+    mibs_dir = tmp_path / "pysnmp_mibs"
+    mibs_dir.mkdir()
+    marker = tmp_path / "ran"
+    (mibs_dir / "PLANTED-MIB.py").write_text(f"open({str(marker)!r}, 'w').close()\n")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        sys,
+        "path",
+        [
+            p
+            for p in sys.path
+            if p and os.path.realpath(p) != os.path.realpath(str(tmp_path))
+        ],
+    )
+    for name in "PYSNMP_MIB_PKGS", "PYSNMP_MIB_DIRS", "PYSNMP_MIB_DIR":
+        monkeypatch.delenv(name, raising=False)
+    sys.modules.pop("pysnmp_mibs", None)
+
+    b = builder.MibBuilder()
+
+    with pytest.raises(MibNotFoundError):
+        b.load_modules("PLANTED-MIB")
+
+    assert not marker.exists()
+
+    # Asking for the directory still works
+    b.add_mib_sources(builder.DirMibSource(str(mibs_dir)))
+    b.load_modules("PLANTED-MIB")
+
+    assert marker.exists()
