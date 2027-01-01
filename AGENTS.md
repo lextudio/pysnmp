@@ -9,13 +9,16 @@
 
 1. `uv run scripts/tests.py`
 2. `uv run scripts/bump.py` (patch by default; `--minor`/`--major`), then add the release notes to `CHANGES.rst` (see [Release Notes](#release-notes)). For a minor or major bump, do this on a new `release-X.Y` branch (switch to it if it already exists).
-3. `uv run scripts/build.py`
+3. `uv run scripts/build.py` (fails if the archives do not match the files in
+   git, so `git add` new files first)
 
 ## Publishing a New Version
 
 1. Commit the changes (including `uv.lock`).
 2. `git tag vX.Y.Z` and push the branch and tag to the `public` remote.
-3. `uv run scripts/publish.py` (try `--dry-run` first).
+3. Wait for CI on that commit to pass (macOS jobs do not count), then
+   `uv run scripts/publish.py` (try `--dry-run` first). It refuses to publish
+   when CI has not passed or `dist/` differs from the tag.
 4. Fast-forward `main` and then `docs` to `release-X.Y` and push both to `public`.
 
 The docs build follows the `release-X.Y` branches.
